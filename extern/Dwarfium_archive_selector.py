@@ -12,7 +12,8 @@ ChangeLog:
     1.0.0   add Dwarfium Scope Archive scripts compatibility
     1.0.1   add photometry option (variable star light curve), by Dwarfium Scope Archive
     1.0.2   respect default directories for flat and bias data, by Dwarfium Scope Archive
-    1.0.3   photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV
+    1.0.3   photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV;
+            failed frames only: left out when their background is above 2 x the median of the others'
 """
 
 from genericpath import exists
@@ -842,6 +843,11 @@ def measure_frame(path, target, comps, blended, saturation, keep_saturated, aper
     out = {"skip": None, "mid": (float(mid.jd1), float(mid.jd2)), "instrument": instrument}
     try:
         import numpy as np
+        out["bkg"] = float(np.median(data))   # the image's background (the failed frames' gate)
+    except Exception:
+        pass
+    try:
+        import numpy as np
         from astropy.wcs.utils import proj_plane_pixel_scales
         out["scale"] = float(np.mean(proj_plane_pixel_scales(wcs)))
     except Exception:
@@ -947,6 +953,18 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
                        f"another star within {2 * aperture_r} px, left out")
     # The target's place in each image (user's two DWARF 3 at once, Oct 2026: 0.04 mag
     # apart on one of them only - a dust shadow, no flat?): x, y in the CSV
+    # The frames the DWARF rejected (photometry_script's failed_frames.json,
+    # in the working directory above process/): their mid-exposure times
+    failed_jds = []
+    if files:
+        sidecar = os.path.join(os.path.dirname(os.path.dirname(files[0])), FAILED_FRAMES_FILE)
+        if os.path.isfile(sidecar):
+            try:
+                with open(sidecar, encoding="utf-8") as fh:
+                    failed_jds = [float(v) for v in json.load(fh)]
+            except Exception:
+                failed_jds = []
+    bkgs = {}        # image -> background (ADU)
     positions = {}
     shapes = {}      # image -> (median FWHM px, roundness, {factor: the circle's radius})
     last_fwhm = None
@@ -971,6 +989,8 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
             if r.get("need_fwhm"):
                 r = measure_frame(path, *args, fallback_fwhm=last_fwhm, final=True)
         name = os.path.basename(path)
+        if r.get("bkg") is not None:
+            bkgs[name] = r["bkg"]
         if r.get("instrument") and not instrument:
             instrument = r["instrument"]
         if r.get("scale"):
@@ -987,6 +1007,21 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
         frames.append((name, mid, r["t"], r["measured"]))
     if progress is not None:
         progress(len(files), len(files))
+
+    # Failed frames only (the DWARF rejected them: twilight, a light, the
+    # moon, a cloud): left out when their background is above 2 x the
+    # median of the others' (the frames it kept are not gated here)
+    if failed_jds and frames:
+        is_failed = {name: _is_failed_frame_mid(mid.jd, failed_jds) for name, mid, _, _ in frames}
+        kept_bkg = [bkgs[n] for n in is_failed if not is_failed[n] and n in bkgs]
+        ref_bkg = float(np.median(kept_bkg)) if kept_bkg else None
+        if ref_bkg and ref_bkg > 0:
+            high = [n for n in is_failed if is_failed[n] and bkgs.get(n, 0) > 2.0 * ref_bkg]
+            for n in high:
+                skipped.append(f"{n}: failed frame, background {bkgs[n]:.0f} ADU above 2 x the others' "
+                               f"median ({ref_bkg:.0f}), left out")
+            if high:
+                frames = [fr for fr in frames if fr[0] not in high]
 
     # The same comparison stars in every image (user-reported Oct 2026: 19 to
     # 23 of them from one image to the next made the zero point jump): those
@@ -1076,17 +1111,6 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
         flags = flag_cloudy([rows[i][6] for i in unsat], [rows[i][5] for i in unsat])
         cloudy = {i for i, flag in zip(unsat, flags) if flag}
     rows = [r + (i in cloudy,) for i, r in enumerate(rows)]
-    # The frames the DWARF rejected (photometry_script's failed_frames.json,
-    # in the working directory above process/)
-    failed_jds = []
-    for folder in {os.path.dirname(p) for p in files[:1]}:
-        sidecar = os.path.join(os.path.dirname(folder), FAILED_FRAMES_FILE)
-        if os.path.isfile(sidecar):
-            try:
-                with open(sidecar, encoding="utf-8") as fh:
-                    failed_jds = [float(v) for v in json.load(fh)]
-            except Exception:
-                failed_jds = []
     mid_of = {name: mid.jd for name, mid, _, _ in frames}
     failed_names = {name for name, jd in mid_of.items() if failed_jds and _is_failed_frame_mid(jd, failed_jds)}
 
