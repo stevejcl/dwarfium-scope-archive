@@ -3,7 +3,7 @@
 SPDX-License-Identifier: GPL-3.0-or-later
 
 Dwarfium Session Selector
-Version 1.0.2
+Version 1.0.3
 """
 
 """
@@ -12,6 +12,7 @@ ChangeLog:
     1.0.0   add Dwarfium Scope Archive scripts compatibility
     1.0.1   add photometry option (variable star light curve), by Dwarfium Scope Archive
     1.0.2   respect default directories for flat and bias data, by Dwarfium Scope Archive
+    1.0.3   photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV
 """
 
 from genericpath import exists
@@ -1075,6 +1076,19 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
         flags = flag_cloudy([rows[i][6] for i in unsat], [rows[i][5] for i in unsat])
         cloudy = {i for i, flag in zip(unsat, flags) if flag}
     rows = [r + (i in cloudy,) for i, r in enumerate(rows)]
+    # The frames the DWARF rejected (photometry_script's failed_frames.json,
+    # in the working directory above process/)
+    failed_jds = []
+    for folder in {os.path.dirname(p) for p in files[:1]}:
+        sidecar = os.path.join(os.path.dirname(folder), FAILED_FRAMES_FILE)
+        if os.path.isfile(sidecar):
+            try:
+                with open(sidecar, encoding="utf-8") as fh:
+                    failed_jds = [float(v) for v in json.load(fh)]
+            except Exception:
+                failed_jds = []
+    mid_of = {name: mid.jd for name, mid, _, _ in frames}
+    failed_names = {name for name, jd in mid_of.items() if failed_jds and _is_failed_frame_mid(jd, failed_jds)}
 
     with open(out_csv, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
@@ -1101,7 +1115,7 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
         check_label = f"check_{comps[check]['name']}" if check is not None else "check"
         writer.writerow(["file", "JD_UTC", "HJD_UTC", "BJD_TDB", "mag", "err", "n_comp", "peak",
                          f"{check_label}_mag", f"{check_label}_err", "airmass", "x", "y", "target_saturated",
-                         "cloudy", "fwhm_px", "roundness", "aperture_px"])
+                         "cloudy", "fwhm_px", "roundness", "aperture_px", "failed_frame"])
         for name, jd, hjd, bjd, mag, err, n, peak, cmag, cerr, airmass, xy, sat, cloud in rows:
             fwhm, roundness, radius = shapes.get(name, (None, None, None))
             writer.writerow([name, f"{jd:.6f}", "" if hjd is None else f"{hjd:.6f}", "" if bjd is None else f"{bjd:.6f}",
@@ -1111,10 +1125,15 @@ def differential_light_curve(files, stars, out_csv, aperture_r=5, saturation=Non
                              "" if xy is None else f"{xy[0]:.1f}", "" if xy is None else f"{xy[1]:.1f}",
                              "yes" if sat else "", "yes" if cloud else "",
                              "" if fwhm is None else f"{fwhm:.2f}", "" if roundness is None else f"{roundness:.2f}",
-                             "" if radius is None else f"{radius:.1f}"])
+                             "" if radius is None else f"{radius:.1f}",
+                             "yes" if name in failed_names else ""])
 
     summary = [f"Light curve of {target['name']}: {len(rows)} of {len(files)} images measured -> {out_csv}",
                f"  DATE-OBS taken as UTC{utc_offset_h:+g} h (the DWARF's local time)"]
+    if failed_names:
+        n_failed_kept = sum(1 for r in rows if r[0] in failed_names)
+        summary.append(f"  {n_failed_kept} of the {len(failed_names)} measured frames the DWARF rejected "
+                       f"are in the curve (failed_frame = yes in the CSV)")
     sized = [v for v in shapes.values() if v[0] is not None]
     if sized:
         f_med = float(np.median([v[0] for v in sized]))
@@ -2382,6 +2401,23 @@ def photometry_script(data, cwd, star, utc_offset, log=print, warn=print, resume
     if fixed:
         log(f"[photometry] DATE-OBS of {fixed} light(s) moved back by EXPTIME "
             "(the DWARF writes the end of the exposure).")
+    # The frames the DWARF rejected (failed_ in front of the name): the images
+    # are numbered by Siril, so their mid-exposure times (as the measure
+    # computes them) are kept to flag them in the CSV
+    failed_jds = []
+    for f in lights:
+        if os.path.basename(f).lower().startswith(FAILED_PREFIX):
+            try:
+                failed_jds.append(float(_read_frame(f, utc_offset, with_data=False)[2].jd))
+            except Exception:
+                pass
+    sidecar = os.path.join(cwd, FAILED_FRAMES_FILE)
+    if failed_jds:
+        with open(sidecar, "w", encoding="utf-8") as fh:
+            json.dump(sorted(failed_jds), fh)
+        log(f"[photometry] {len(failed_jds)} failed frame(s) included (flagged failed_frame in the CSV).")
+    elif os.path.exists(sidecar):
+        os.remove(sidecar)
 
     darks_dir = os.path.join(cwd, "darks")
     n_darks = len([
@@ -2544,6 +2580,28 @@ def photometry_script(data, cwd, star, utc_offset, log=print, warn=print, resume
         f.write("\n".join(lines))
     log(f"Photometry script saved: {ssf_path}")
     return ssf_path, lines
+
+
+FAILED_PREFIX = "failed_"
+FAILED_FRAMES_FILE = "failed_frames.json"   # in the working directory: mid-exposure JD of each failed frame
+
+
+def failed_light_files(session_dir, lights=()):
+    """The frames the DWARF rejected from its stack (failed_*.fits) in a
+    session's folder (not a mosaic's), minus those already in `lights`."""
+    if not session_dir or not os.path.isdir(session_dir) or "_MOSAIC_" in str(session_dir).upper():
+        return []
+    have = {os.path.basename(f) for f in lights}
+    return sorted(
+        os.path.join(session_dir, f) for f in os.listdir(session_dir)
+        if f.lower().startswith(FAILED_PREFIX) and f.lower().endswith((".fits", ".fit", ".fts"))
+        and f not in have
+    )
+
+
+def _is_failed_frame_mid(mid_jd, failed_jds, tol=6e-6):
+    """True when mid_jd is within tol days (about 0.5 s) of a failed frame's."""
+    return any(abs(mid_jd - j) <= tol for j in failed_jds)
 
 
 class Target:
@@ -2960,6 +3018,18 @@ class PreprocessingInterface(QMainWindow):
         )
         variable_layout.addWidget(self.aavso_checkbox)
 
+        # The frames the DWARF left out of its stack (failed_ prefix): fine for
+        # photometry, each image being measured alone (suggested by a user, Nov 2026)
+        self.failed_checkbox = QCheckBox("Include failed frames")
+        self.failed_checkbox.setToolTip(
+            "Photometry only: also measure the frames the DWARF rejected from its stack\n"
+            "(failed_*.fits). Each image is measured on its own plate solve, so a frame\n"
+            "that did not align for stacking is usually still usable.\n"
+            "They are flagged in the CSV (failed_frame = yes), and the cloudy / FWHM\n"
+            "checks still apply to them. Not for mosaics."
+        )
+        variable_layout.addWidget(self.failed_checkbox)
+
         # Exposure check: a few test frames of the variable star measured, to
         # choose the exposure / gain of the photometry session
         self.exposure_btn = QPushButton("🔆 Check exposure")
@@ -3272,6 +3342,14 @@ class PreprocessingInterface(QMainWindow):
         bias_dir = data.get("bias_dir")
         flat_dir = data.get("flat_dir")
 
+        # Photometry with the frames the DWARF rejected (failed_): the session
+        # JSON leaves them out, they are added from the session's folder
+        n_failed = 0
+        if self.photometry_checkbox.isChecked() and self.failed_checkbox.isChecked():
+            extra = failed_light_files(session.get("session_dir", ""), lights)
+            n_failed = len(extra)
+            lights = lights + extra
+
         # Summary dialog
         dark_status = data.get("darks", {}).get("status", "none")
         temp_match  = data.get("darks", {}).get("temp_match", False)
@@ -3283,7 +3361,8 @@ class PreprocessingInterface(QMainWindow):
             f"Session: {session.get('target', 'Unknown')}  —  {session.get('date', '')[:10]}\n"
             f"Dwarf: {session.get('dwarf', '')}  |  "
             f"exp={session.get('exp_s')}s  gain={session.get('gain')}  filter={session.get('ir_filter', '')}\n\n"
-            f"Lights:  {len(lights)} file(s)\n"
+            f"Lights:  {len(lights)} file(s)"
+            + (f" (including {n_failed} failed frame(s))" if n_failed else "") + "\n"
             f"Darks:   {dark_info}\n"
             f"Biases:    {bias_info}\n"
             f"Flats:    {flat_info}\n\n"
