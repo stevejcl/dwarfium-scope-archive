@@ -3,7 +3,7 @@
 SPDX-License-Identifier: GPL-3.0-or-later
 
 Dwarfium Session Selector
-Version 1.0.3
+Version 1.0.4
 """
 
 """
@@ -12,7 +12,8 @@ ChangeLog:
     1.0.0   add Dwarfium Scope Archive scripts compatibility
     1.0.1   add photometry option (variable star light curve), by Dwarfium Scope Archive
     1.0.2   respect default directories for flat and bias data, by Dwarfium Scope Archive
-    1.0.3   photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV;
+    1.0.3   Change Dwarf OBS Date to UTC, using the session site's timezone (else this PC's) for its offset
+    1.0.4   photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV;
             failed frames only: left out when their background is above 2 x the median of the others'
 """
 
@@ -105,8 +106,8 @@ except ImportError:   # Scope Archive (HEADLESS): the classes defined, never sho
     QWidget = None
 
 APP_NAME = "Dwarfium Archive Selector"
-VERSION = "1.0.2"
-BUILD = "20261106"
+VERSION = "1.0.4"
+BUILD = "20261125"
 AUTHOR = "Stefan Schmidt-Bilkenroth"
 
 PRESET_FILE = "dwarfium-archive-select.json"
@@ -272,6 +273,25 @@ def local_utc_offset_hours(date_obs):
         return local.astimezone().utcoffset().total_seconds() / 3600.0
     except (ValueError, OverflowError, OSError, AttributeError):
         return 0.0
+
+
+def site_utc_offset_hours(date_obs, tz_name):
+    """UTC offset in hours, daylight saving time included, of the IANA zone
+    tz_name (the session's site, ObservationLocation.timezone) at the
+    wall-clock time date_obs; None when the zone is empty or unknown (no
+    tzdata on Windows...) or the date unreadable - the caller then uses this
+    PC's. Standalone on purpose: this script runs inside Siril, apart from
+    the app (same logic as api/site_time.utc_offset_hours)."""
+    tz_name = (tz_name or "").strip() if isinstance(tz_name, str) else ""
+    if not tz_name:
+        return None
+    try:
+        import zoneinfo
+        zone = zoneinfo.ZoneInfo(tz_name)
+        local = datetime.fromisoformat(str(date_obs).strip().replace("Z", ""))
+        return local.replace(tzinfo=zone).utcoffset().total_seconds() / 3600.0
+    except (ImportError, ValueError, OverflowError, OSError, AttributeError, KeyError):
+        return None   # ZoneInfoNotFoundError is a KeyError
 
 
 def fix_dwarf_date_obs(path):
@@ -4773,15 +4793,26 @@ class PreprocessingInterface(QMainWindow):
         star = " ".join(star.split())
         if not ok or not star:
             return None
-        # The DWARF writes its local time in DATE-OBS: its UTC offset, this
-        # PC's at the session's date by default (daylight saving included)
+        # The DWARF writes its local time in DATE-OBS: its UTC offset, the
+        # session's site's at that date by default (its timezone, daylight
+        # saving included), else this PC's
         first = {key: value for _, key, value, _ in read_fits_cards(lights[0])}
-        pc_offset = local_utc_offset_hours(first.get("DATE-OBS", ""))
+        day = str(first.get("DATE-OBS", ""))[:10]
+        site = data.get("site") if isinstance(data.get("site"), dict) else {}
+        site_zone = (site.get("timezone") or "").strip()
+        default_offset = site_utc_offset_hours(first.get("DATE-OBS", ""), site_zone)
+        if default_offset is not None:
+            default_label = f"{site_zone} on {day}: {default_offset:+g}"
+        else:
+            default_offset = local_utc_offset_hours(first.get("DATE-OBS", ""))
+            default_label = f"this PC on {day}: {default_offset:+g}"
+            if site_zone:
+                default_label += f"; unknown timezone {site_zone!r} for the session's site"
         utc_offset, ok = QInputDialog.getDouble(
             self, "Photometry",
             "The DWARF writes its local time in DATE-OBS.\n"
-            f"UTC offset of that time, in hours (this PC on {str(first.get('DATE-OBS', ''))[:10]}: {pc_offset:+g}):",
-            pc_offset, -14.0, 14.0, 2,
+            f"UTC offset of that time, in hours ({default_label}):",
+            default_offset, -14.0, 14.0, 2,
         )
         if not ok:
             return None
