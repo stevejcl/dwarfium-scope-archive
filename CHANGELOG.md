@@ -1,5 +1,11 @@
 # Changelog
 
+## [V3.4.9] - 2026-11-26
+- Updated the Dwarf Archive Selector script for Siril
+  Change Dwarf OBS Date to UTC, using the session site's timezone (else this PC's) for its offset
+  Photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV
+
+
 ## [V3.4.8] - 2026-11-09
 ### Added
   - Add Timezone to Observation locations
