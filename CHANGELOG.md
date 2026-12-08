@@ -1,14 +1,17 @@
 # Changelog
 
-## [V3.4.8] - 2026-11-26
+## [V3.4.8] - 2026-12-08
 ### Added
 - Add Timezone to Observation locations
 _ Add in What to shoot tonight page, altitude view screen for each target
 
 - Updated the Dwarf Archive Selector script for Siril
-  Change Dwarf OBS Date to UTC, using the session site's timezone (else this PC's) for its offset
-  Photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV
+  - Change Dwarf OBS Date to UTC, using the session site's timezone (else this PC's) for its offset
+  - Photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV
+  - Add geometry-aware per-instrument stacking and merging
+  - Improve HaRGB alignment, gradient removal, channel blending, optional StarNet star separation, and linear output
 
+  - Siril Script Standalone: Support photometry from a session folder, can add flat and dark files manually
 
 ## [V3.4.7] - 2026-11-06
 

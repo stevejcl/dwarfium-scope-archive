@@ -3,7 +3,7 @@
 SPDX-License-Identifier: GPL-3.0-or-later
 
 Dwarfium Session Selector
-Version 1.0.4
+Version 1.0.5
 """
 
 """
@@ -15,6 +15,12 @@ ChangeLog:
     1.0.3   Change Dwarf OBS Date to UTC, using the session site's timezone (else this PC's) for its offset
     1.0.4   photometry: option to include the frames the DWARF rejected (failed_), flagged in the CSV;
             failed frames only: left out when their background is above 2 x the median of the others'
+    1.0.5   HaRGB combination: alignment chosen on the lights' real size / plate scale (same Dwarf:
+            star registration, Mini + D3: plate solve), Ha and OIII aligned together, each channel
+            stretched before the blend: R = max(Astro_R, Ha x gain), G += OIII x a, B += OIII x b
+            (a, b in the window), optional StarNet star separation (stars back by screen blend)
+            filters holding several instruments (D3 + Mini) are split into one stack per instrument
+            Standalone Version: Support photometry from a session folder, can add flat and dark files manually
 """
 
 from genericpath import exists
@@ -106,8 +112,8 @@ except ImportError:   # Scope Archive (HEADLESS): the classes defined, never sho
     QWidget = None
 
 APP_NAME = "Dwarfium Archive Selector"
-VERSION = "1.0.4"
-BUILD = "20261125"
+VERSION = "1.0.5"
+BUILD = "20261208"
 AUTHOR = "Stefan Schmidt-Bilkenroth"
 
 PRESET_FILE = "dwarfium-archive-select.json"
@@ -2410,6 +2416,142 @@ def dwarf_platesolve_args(path):
     return [f"-focal={_D2_TELE_FOCAL_MM:g}", f"-pixelsize={pixel_um:.3f}"]
 
 
+def session_geometry(sess):
+    """(width, height, plate scale in arcsec/px or None) of the first light
+    FITS that can be read of a megastack session (its "lights" list), None when
+    none can. The scale from FOCALLEN / XPIXSZ, else (old DWARF II firmware) from
+    the image width. HaRGB combination (Dec 2026): two Dwarfs on the same target
+    can point within 0.5 deg of each other and still differ in pixel scale (a
+    Mini against a D3), so the field offset alone isn't enough to choose between
+    star registration and plate solving."""
+    for path in (sess.get("lights") or [])[:3]:
+        try:
+            cards = {key: value for _, key, value, _ in read_fits_cards(path)}
+            width, height = int(cards["NAXIS1"]), int(cards["NAXIS2"])
+        except (OSError, KeyError, ValueError):
+            continue
+        scale = None
+        try:
+            focal, pixel = float(cards.get("FOCALLEN") or 0), float(cards.get("XPIXSZ") or 0)
+            if focal > 0 and pixel > 0:
+                scale = 206.265 * pixel / focal
+        except ValueError:
+            pass
+        if scale is None:
+            scale = _D2_PLATE_SCALE_BY_WIDTH.get(width)
+        return width, height, scale
+    return None
+
+
+def session_optics(sess):
+    """(focal length mm, pixel size um) from the first readable light of a
+    megastack session, None when not in its header."""
+    for path in (sess.get("lights") or [])[:3]:
+        try:
+            cards = {key: value for _, key, value, _ in read_fits_cards(path)}
+            focal, pixel = float(cards.get("FOCALLEN") or 0), float(cards.get("XPIXSZ") or 0)
+        except (OSError, ValueError):
+            continue
+        if focal > 0 and pixel > 0:
+            return focal, pixel
+    return None
+
+
+def platesolve_args(sessions, optics=True):
+    """Arguments for Siril's platesolve of ONE image of these sessions: the
+    pointing "RA,DEC" in degrees (the megastack JSON gives RA in hours), and
+    its own focal length / pixel size. seqplatesolve takes those of the FIRST
+    image of the sequence for all of them: a D3 stack in a sequence with a Mini
+    one isn't solved (user's M 42 log, Dec 2026), so each image is solved
+    alone before the sequence is built."""
+    args = []
+    ras = [sess["ra"] for sess in sessions if sess.get("ra") is not None]
+    decs = [sess["dec"] for sess in sessions if sess.get("dec") is not None]
+    if ras and decs:
+        ra = sum(ras) / len(ras)
+        ra = ra * 15.0 if ra <= 24.0 else ra
+        args.append(f"{ra:.5f},{sum(decs) / len(decs):+.5f}")
+    if optics:
+        for sess in sessions:
+            found = session_optics(sess)
+            if found:
+                args += [f"-focal={found[0]:g}", f"-pixelsize={found[1]:g}"]
+                break
+    return args + ["-catalog=localgaia", "-noflip"]
+
+
+def same_geometry(sessions, tolerance=0.02):
+    """True when every session in `sessions` has the same image size and plate
+    scale (within tolerance), False when two differ, None when one can't be
+    read. All the sessions of both groups, not the first of each: a filter
+    group can hold a D3 and a Mini (user's M 42 megastack, Dec 2026)."""
+    geometries = [session_geometry(sess) for sess in sessions]
+    if not geometries or any(g is None for g in geometries):
+        return None
+    first = geometries[0]
+    for g in geometries[1:]:
+        if g[:2] != first[:2]:
+            return False
+        if g[2] is not None and first[2] is not None and abs(g[2] - first[2]) > tolerance * max(g[2], first[2]):
+            return False
+    return True
+
+
+def is_restacked(sess):
+    """A RESTACKED_ session (or any already-stacked one): a result of an earlier
+    stack, not raw lights."""
+    return bool(sess.get("pre_stacked")) or str(sess.get("session_name", "")).startswith("RESTACKED_")
+
+
+def separate_restacked(groups):
+    """({filter: sessions}, {filter: skipped sessions}): RESTACKED_ sessions are
+    never stacked together with normal ones. They are an earlier stack of lights
+    that are, most of the time, in the normal sessions too (counted twice), and
+    they can't go through calibrate / debayer. A filter that holds both keeps
+    the normal sessions; the RESTACKED_ ones are returned apart, to be reported.
+    A filter made of RESTACKED_ sessions only is left as it is."""
+    clean, skipped = {}, {}
+    for flt, sessions in groups.items():
+        restacked = [sess for sess in sessions if is_restacked(sess)]
+        raw = [sess for sess in sessions if not is_restacked(sess)]
+        if restacked and raw:
+            clean[flt], skipped[flt] = raw, restacked
+        else:
+            clean[flt] = list(sessions)
+    return clean, skipped
+
+
+def split_groups_by_geometry(groups):
+    """({group: [sessions]}, {group: filter}) from {filter: [sessions]}: a
+    filter whose sessions don't share the same image size / plate scale (a D3
+    and a Mini on the same target - user's M 42 megastack, Dec 2026) is split
+    into one group per instrument ("Astro_Dwarf3", "Astro_Dwarf_Mini"): their
+    frames can't go in one calibrate / register sequence, nor share a master
+    dark. A filter that is homogeneous keeps its name. The geometry is read in
+    the lights; when one can't be read in a filter the sessions are split by
+    the Dwarf's name instead."""
+    split, origin = {}, {}
+    for flt, sessions in groups.items():
+        geometries = [session_geometry(sess) for sess in sessions]
+        classes = {}
+        for sess, geo in zip(sessions, geometries):
+            if all(g is not None for g in geometries):
+                key = (geo[0], geo[1], None if geo[2] is None else round(geo[2], 1))
+            else:
+                key = ("dwarf", str(sess.get("dwarf") or ""))
+            classes.setdefault(key, []).append(sess)
+        if len(classes) <= 1:
+            split[flt], origin[flt] = list(sessions), flt
+            continue
+        for members in classes.values():
+            label = re.sub(r"[^A-Za-z0-9]+", "_", str(members[0].get("dwarf") or "scope")).strip("_") or "scope"
+            name, n = f"{flt}_{label}", 2
+            while name in split:
+                name, n = f"{flt}_{label}_{n}", n + 1
+            split[name], origin[name] = members, flt
+    return split, origin
+
+
 def win_long_path(filepath):
     if os.name == 'nt': 
         filepath_str = str(filepath) 
@@ -2422,7 +2564,7 @@ def win_long_path(filepath):
 def photometry_script(data, cwd, star, utc_offset, log=print, warn=print, resume=False,
                       keep_saturated=False, aavso=False):
     """The photometry script of a single session (data: its siril_session.json,
-    its lights copied to <cwd>/lights, darks to darks/, the flat to flat/):
+    its lights copied to <cwd>/lights, darks to darks/, the flat to flats/):
     calibration with the master dark, green channel (AAVSO TG band of these
     colour sensors), plate solve of every image, comparison stars (Siril's
     findcompstars, or the AAVSO's sequence when aavso), then the differential
@@ -2473,9 +2615,15 @@ def photometry_script(data, cwd, star, utc_offset, log=print, warn=print, resume
     # subtracted: on a differential measure its offset changes the
     # vignetting correction by a few percent, alike for the target and
     # its neighbours
-    flat_dir = os.path.join(cwd, "flat")
-    flats = sorted(f for f in os.listdir(flat_dir)
-                   if f.lower().endswith((".fits", ".fit", ".fts"))) if os.path.isdir(flat_dir) else []
+    flat_name, flat_dir, flats = "flats", "", []
+    for name in ("flats", "flat"):   # JSON Button writes flats/, Prepare for Siril flat/
+        folder = os.path.join(cwd, name)
+        found = sorted(f for f in os.listdir(folder)
+                       if f.lower().endswith((".fits", ".fit", ".fts"))) if os.path.isdir(folder) else []
+        if found:
+            flat_name, flat_dir, flats = name, folder, found
+            break
+
     if flats:
         flat_cards = {key: value for _, key, value, _ in read_fits_cards(os.path.join(flat_dir, flats[0]))}
         size = lambda c: (str(c.get("NAXIS1", "")).strip(), str(c.get("NAXIS2", "")).strip())
@@ -2515,7 +2663,7 @@ def photometry_script(data, cwd, star, utc_offset, log=print, warn=print, resume
     if n_flats:
         lines += [
             "# Convert flats",
-            "cd flat",
+            f"cd {flat_name}",
             "convert flat -out=../process",
             "cd ..",
             "",
@@ -3138,27 +3286,83 @@ class PreprocessingInterface(QMainWindow):
         self.feather_spinbox.setToolTip("Width (in pixels) of the feathered blend zone.")
         option_layout.addWidget(self.feather_spinbox)
 
-        # HaRGB blend ratio — Ha weight in the R channel composition
-        # R = Ha * ratio + astro_r * (1 - ratio)
-        self.ha_blend_label = QLabel("Ha blend:")
+        # HaRGB blend (third row, own layout: the second row is already full).
+        # On the stretched images (each channel stretched before the blend):
+        #   R = max(Astro_R, Ha * ha_gain)
+        #   G = Astro_G + OIII * oiii_g
+        #   B = Astro_B + OIII * oiii_b
+        # (the formula of a PixInsight HaRGB workflow shared by a user, Dec 2026)
+        hargb_layout = QHBoxLayout()
+        hargb_label = QLabel("HaRGB blend:")
+        hargb_layout.addWidget(hargb_label)
+
+        self.ha_blend_label = QLabel("Ha gain (R):")
         self.ha_blend_label.setToolTip(
-            "Weight of the Ha channel in the HaRGB R channel.\n"
-            "R = Ha × ratio + Astro_R × (1 − ratio)\n"
-            "0.7 = 70% Ha, 30% natural star color from Astro."
+            "R = max(Astro_R, Ha × gain), on stretched images.\n"
+            "1.00 = Ha as it is wherever it is brighter than the broadband red;\n"
+            "below 1: Ha kept more discreet."
         )
-        option_layout.addWidget(self.ha_blend_label)
+        hargb_layout.addWidget(self.ha_blend_label)
 
         self.ha_blend_spinbox = QDoubleSpinBox()
-        self.ha_blend_spinbox.setRange(0.0, 1.0)
+        self.ha_blend_spinbox.setRange(0.0, 2.0)
         self.ha_blend_spinbox.setSingleStep(0.05)
-        self.ha_blend_spinbox.setValue(0.7)
+        self.ha_blend_spinbox.setValue(1.0)
         self.ha_blend_spinbox.setDecimals(2)
         self.ha_blend_spinbox.setMinimumWidth(70)
         self.ha_blend_spinbox.setMaximumWidth(70)
-        self.ha_blend_spinbox.setToolTip(
-            "Ha blend ratio for HaRGB combination (0.0 = pure Astro R, 1.0 = pure Ha)."
+        self.ha_blend_spinbox.setToolTip(self.ha_blend_label.toolTip())
+        hargb_layout.addWidget(self.ha_blend_spinbox)
+
+        oiii_g_label = QLabel("OIII → G:")
+        oiii_g_label.setToolTip("G = Astro_G + OIII × this value (stretched images).")
+        hargb_layout.addWidget(oiii_g_label)
+        self.oiii_g_spinbox = QDoubleSpinBox()
+        self.oiii_g_spinbox.setRange(0.0, 1.0)
+        self.oiii_g_spinbox.setSingleStep(0.01)
+        self.oiii_g_spinbox.setValue(0.05)
+        self.oiii_g_spinbox.setDecimals(2)
+        self.oiii_g_spinbox.setMinimumWidth(70)
+        self.oiii_g_spinbox.setMaximumWidth(70)
+        self.oiii_g_spinbox.setToolTip(oiii_g_label.toolTip())
+        hargb_layout.addWidget(self.oiii_g_spinbox)
+
+        oiii_b_label = QLabel("OIII → B:")
+        oiii_b_label.setToolTip("B = Astro_B + OIII × this value (stretched images).")
+        hargb_layout.addWidget(oiii_b_label)
+        self.oiii_b_spinbox = QDoubleSpinBox()
+        self.oiii_b_spinbox.setRange(0.0, 1.0)
+        self.oiii_b_spinbox.setSingleStep(0.01)
+        self.oiii_b_spinbox.setValue(0.10)
+        self.oiii_b_spinbox.setDecimals(2)
+        self.oiii_b_spinbox.setMinimumWidth(70)
+        self.oiii_b_spinbox.setMaximumWidth(70)
+        self.oiii_b_spinbox.setToolTip(oiii_b_label.toolTip())
+        hargb_layout.addWidget(self.oiii_b_spinbox)
+
+        # Stars kept apart (StarNet): the blend on the starless broadband,
+        # the stars put back at the end with a screen blend
+        self.starless_checkbox = QCheckBox("Separate stars (StarNet)")
+        self.starless_checkbox.setToolTip(
+            "HaRGB only. Runs Siril's starnet on the broadband image, blends the\n"
+            "narrowband into the starless image and puts the stars back with a\n"
+            "screen blend at the end: natural star colours whatever the Ha.\n"
+            "Needs StarNet set up in Siril (Preferences). Off by default."
         )
-        option_layout.addWidget(self.ha_blend_spinbox)
+        hargb_layout.addWidget(self.starless_checkbox)
+
+        # Gradient removal on the linear images, before the stretch / blend
+        self.subsky_checkbox = QCheckBox("Remove gradient")
+        self.subsky_checkbox.setChecked(True)
+        self.subsky_checkbox.setToolTip(
+            "HaRGB only. Siril's subsky (degree 1 polynomial) on the aligned broadband,\n"
+            "Ha and OIII, before the stretch and the blend. A sky gradient in the Ha\n"
+            "(or in the broadband red) otherwise shows as a red tint on one side of\n"
+            "the final image, as max(R, Ha) keeps whichever is brighter."
+        )
+        hargb_layout.addWidget(self.subsky_checkbox)
+        hargb_layout.addStretch()
+        self._hargb_layout = hargb_layout
 
         # close button
         close_button = QPushButton("Close")
@@ -3174,13 +3378,14 @@ class PreprocessingInterface(QMainWindow):
         option_layout.addWidget(variable_label)
         option_layout.addLayout(variable_layout)
         main_layout.addLayout(option_layout)
+        main_layout.addLayout(self._hargb_layout)
 
     def create_widgets(self):
         """Creates the UI widgets using PyQt6."""
 
         # Main layout
         main_widget = QWidget()
-        self.setMinimumSize(1000, 640)  # the two rows of buttons (was 750 x 600: they overlapped)
+        self.setMinimumSize(1000, 680)  # the three rows of buttons (was 750 x 600: they overlapped)
         self.setCentralWidget(main_widget)
         main_layout = QVBoxLayout(main_widget)
         main_layout.setContentsMargins(12, 6, 12, 12)
@@ -3279,7 +3484,63 @@ class PreprocessingInterface(QMainWindow):
         if reply == QMessageBox.StandardButton.Close:
             self.close_dialog()
 
+    def _start_photometry_from_session(self):
+        """Copy + Photometry: the session folder alone, without a JSON."""
+        if len(self.selected_sessions) != 1:
+            QMessageBox.warning(self, "Photometry", "Select exactly one session.")
+            return
+        session = self.selected_sessions[0]
+        skip = ("stacked", "pp_", "r_pp_", "dsl_", "failed_")
+        lights = sorted(
+            os.path.join(session.path, f) for f in os.listdir(session.path)
+            if f.lower().endswith((".fits", ".fit", ".fts")) and not f.lower().startswith(skip)
+        )
+        if self.failed_checkbox.isChecked():
+            lights += failed_light_files(session.path, lights)
+        if not lights:
+            QMessageBox.warning(self, "Photometry", "No light FITS in this session.")
+            return
+
+        data = {
+            "session": {"target": session.target, "date": session.date, "session_dir": session.path},
+            "astronomy_root": self.archive_dir,
+        }
+        self._last_session_data = data
+        self._last_megastack_data = None
+        self._last_json_path = None
+        self._last_generated_scripts = []
+        self.build_sessions_btn.setDisabled(True)
+
+        if self._earlier_photometry_run(len(lights)) and self.ask(
+            "Resume?",
+            "The working directory holds an earlier photometry run.\n"
+            "Resume it? (Yes only if it is this same session)",
+        ) == QMessageBox.StandardButton.Yes:
+            self._resume_photometry = True
+            try:
+                self._copy_from_json_done(0)
+            finally:
+                self._resume_photometry = False
+            return
+
+        fits_filter = "FITS files (*.fits *.fit *.fts)"
+        darks, _ = QFileDialog.getOpenFileNames(
+            self, f"Darks for {session.exposure}s gain {session.gain} (Cancel: none)",
+            self.archive_dir, fits_filter)
+        flat, _ = QFileDialog.getOpenFileName(
+            self, f"Flat for gain {session.gain}, filter {session.ir} (Cancel: none)",
+            self.archive_dir, fits_filter)
+
+        self._start_copy_from_json(lights, darks, None, None, flat_file=flat or None)
+
     def start_copy(self):
+        if self.photometry_checkbox.isChecked():
+            self._start_photometry_from_session()
+            return
+        # a plain copy: no script left from an earlier load
+        self._last_generated_scripts = []
+        self.build_sessions_btn.setDisabled(True)
+
         """action for copy button - clean current lights and start copy operation"""
         lights_dir = os.sep.join([self.current_working_directory, "lights"])
         process_dir = os.sep.join([self.current_working_directory, "process"])
@@ -3498,12 +3759,14 @@ class PreprocessingInterface(QMainWindow):
             pairs.append((f, dest))
         # Darks → darks/
         darks_dir = os.path.join(cwd, "darks")
+        shutil.rmtree(darks_dir, ignore_errors=True)
         if darks:
-            if os.path.exists(darks_dir):
-                shutil.rmtree(darks_dir)
             os.makedirs(darks_dir, exist_ok=True)
             for f in darks:
                 pairs.append((f, darks_dir))
+
+        for old in ("biases", "flats", "flat"):
+            shutil.rmtree(os.path.join(cwd, old), ignore_errors=True)
 
         # Bias → biases/  #update #20261106
         # DwarfLab factory: single PNG file; user-captured: subfolder with FITS/PNG
@@ -3588,7 +3851,9 @@ class PreprocessingInterface(QMainWindow):
         filters  = data.get("filters", [])
         single   = data.get("single_filter", True)
         hint     = data.get("combination_hint") or ("single" if single else "manual")
-        groups   = data.get("sessions_by_filter", {})
+        all_groups = data.get("sessions_by_filter", {})
+        clean_groups, skipped_restacked = separate_restacked(all_groups)
+        groups, _origin = split_groups_by_geometry(clean_groups)
         cwd      = self.current_working_directory
         step     = data.get("step")  # None | "copied" | "stacked" | "combined"
 
@@ -3596,7 +3861,7 @@ class PreprocessingInterface(QMainWindow):
         # session is present in the loaded data
         has_restacked = any(
             str(sess.get("session_name", "")).startswith("RESTACKED_")
-            for sessions in groups.values()
+            for sessions in all_groups.values()
             for sess in sessions
         )
         self.mosaic_btn.setDisabled(not has_restacked)
@@ -3624,6 +3889,9 @@ class PreprocessingInterface(QMainWindow):
             n_darks  = sum(s.get("darks", {}).get("count", 0) for s in sessions)
             total_lights += n_lights
             lines.append(f"  [{flt}]  {len(sessions)} session(s)  ·  {n_lights} lights  ·  {n_darks} darks")
+        for flt, left_out in skipped_restacked.items():
+            lines.append(f"  [{flt}]  {len(left_out)} RESTACKED_ session(s) NOT stacked with the normal ones "
+                         "(never mixed)")
         lines += [
             "",
             f"Mode: {'single filter — simple Megastack' if single else f'multi-filter → {hint}'}",
@@ -3674,7 +3942,8 @@ class PreprocessingInterface(QMainWindow):
         """Copy lights and darks for each filter group, then generate .ssf scripts."""
         cwd    = self.current_working_directory
         self._release_working_dir()   # its folders are deleted below
-        groups = data.get("sessions_by_filter", {})
+        # One group per instrument inside a filter (see split_groups_by_geometry)
+        groups, _origin = split_groups_by_geometry(separate_restacked(data.get("sessions_by_filter", {}))[0])
         single = data.get("single_filter", True)
         hint   = data.get("combination_hint") or ("single" if single else "manual")
         obj    = data.get("object", "Unknown").replace(" ", "_")
@@ -3817,7 +4086,22 @@ class PreprocessingInterface(QMainWindow):
           - rgbcomp uses positional args: rgbcomp red green blue -out=...
           - LRGB: rgbcomp -lum=image rgb_image -out=...
         """
-        groups = data.get("sessions_by_filter", {})
+        # RESTACKED_ sessions never mixed with normal ones of the same filter
+        orig_groups, skipped_restacked = separate_restacked(data.get("sessions_by_filter", {}))
+        for flt, left_out in skipped_restacked.items():
+            self.siril.log(
+                f"[{flt}] WARNING: RESTACKED_ session(s) {[s.get('session_name', '') for s in left_out]} "
+                "are NOT stacked with the normal sessions of this filter (never mixed).",
+                LogColor.SALMON,
+            )
+        # One stack per instrument inside a filter (a D3 and a Mini can't go in
+        # one calibrate / register sequence): the stacks are merged first thing
+        # in the combination script
+        groups, origin = split_groups_by_geometry(orig_groups)
+        for name in groups:
+            if name not in orig_groups:
+                self.siril.log(f"[{origin[name]}] split by instrument: {name} "
+                               f"({len(groups[name])} session(s))", LogColor.BLUE)
         single = data.get("single_filter", True)
         hint   = data.get("combination_hint") or ("single" if single else "manual")
         obj    = data.get("object", "Unknown").replace(" ", "_")
@@ -3825,7 +4109,11 @@ class PreprocessingInterface(QMainWindow):
         generated_scripts = []  # list of (ssf_path, lines) in execution order
 
         def _is_dualband(flt: str) -> bool:
-            return "dual" in flt.lower()
+            # Scope Archive names the filter "Duo-Band" (DwarfLab's own name),
+            # "dual" elsewhere: with "dual" only, a Duo-Band group wasn't
+            # recognised and the HaRGB combination took the first filter of
+            # the JSON ("Astro") for the dual-band one - roles swapped
+            return any(word in flt.lower() for word in ("dual", "duo"))
 
         # ── Per-filter stack scripts ──────────────────────────────────────────
         for flt, sessions in groups.items():
@@ -3885,13 +4173,17 @@ class PreprocessingInterface(QMainWindow):
             has_mosaic_panels = any(s.get("is_mosaic") for s in sessions)
 
             if all_pre_stacked and dualband:
+                # RESTACKED_ Duo-Band sessions are debayered RGB stacks: nothing
+                # to extract from (seqextract_HaOIII needs a CFA sequence). They
+                # are stacked as RGB, like any already-stacked group; Ha (R) and
+                # OIII (mean of G and B) are taken from the result by the HaRGB
+                # combination.
                 self.siril.log(
-                    f"[{flt}] WARNING: already-stacked panels/sessions in a "
-                    "dual-band filter group aren't auto-split into Ha/OIII — "
-                    "falling back to the standard pipeline. Verify the result "
-                    "manually or split the Ha/OIII stacks before combining.",
-                    LogColor.SALMON,
+                    f"[{flt}] already-stacked dual-band group: stacked as RGB, "
+                    "Ha / OIII split at the combination step.",
+                    LogColor.BLUE,
                 )
+                dualband = False
 
             if all_pre_stacked and not dualband and has_mosaic_panels:
                 # Already-stacked mosaic panels: astrometric plate solving
@@ -3951,6 +4243,40 @@ class PreprocessingInterface(QMainWindow):
                 # mosaic) — e.g. several nights each already stacked with
                 # stack_mode="stacked_panels". A plain integration stack is
                 # enough: just convert (no -debayer), register, and stack.
+                # A single already-stacked file (a lone RESTACKED_ session of one
+                # instrument - the groups are split per instrument): nothing to
+                # register or stack, and Siril's register stops on a sequence of
+                # one image. It is the stack, as it is.
+                n_files = sum(len(s.get("lights", [])) for s in sessions)
+                if n_files == 1:
+                    lines = [
+                        f"# Dwarfium Megastack — {obj} — filter: {flt}",
+                        f"# {n_sessions} session(s) — a single already-stacked file: "
+                        "used as the stack as it is (no register, no stack)",
+                        "requires 1.2.0",
+                        "setext fit",
+                        f'cd "{cwd}"',
+                        "",
+                        "# Convert the already-stacked file (no debayer needed)",
+                        f"cd lights_{flt_safe}",
+                        f"convert light -out=../process_{flt_safe}",
+                        "cd ..",
+                        "",
+                        f"cd process_{flt_safe}",
+                        "load light_00001",
+                        "cd ..",
+                        f"save stack_{flt_safe}",
+                        "",
+                        f"# PYTHON_CLEANUP {os.path.join(cwd, f'process_{flt_safe}')}",
+                        f"# PYTHON_CLEANUP {os.path.join(cwd, f'lights_{flt_safe}')}",
+                        f"# PYTHON_CLEANUP {os.path.join(cwd, f'darks_{flt_safe}')}",
+                    ]
+                    ssf_path = os.path.join(cwd, f"01_stack_{flt_safe}.ssf")
+                    with open(ssf_path, "w", encoding="utf-8") as f:
+                        f.write("\n".join(lines))
+                    self.siril.log(f"Script saved: {ssf_path}", LogColor.GREEN)
+                    generated_scripts.append((ssf_path, lines))
+                    continue
                 lines = [
                     f"# Dwarfium Megastack — {obj} — filter: {flt}",
                     f"# {n_sessions} session(s) — already-stacked sessions: "
@@ -4132,6 +4458,82 @@ class PreprocessingInterface(QMainWindow):
             self.siril.log(f"Script saved: {ssf_path}", LogColor.GREEN)
             generated_scripts.append((ssf_path, lines))
 
+        # ── Merge the per-instrument stacks of each filter ────────────────────
+        # (stack_<filter> from stack_<filter>_<Dwarf>..., astrometric alignment:
+        # the instruments have different plate scales). The combination below
+        # then works on the original filters, as before.
+        def _safe(name):
+            return name.replace(" ", "_").replace("/", "_")
+
+        def _merge(items, out_name, rgb, tag):
+            """items: [(stack name, its sessions)]. The first image of the
+            sequence is the registration reference, so the coarsest plate scale
+            goes first (the others are brought to it, as a D3 scaled down to the
+            Mini's): the merged stacks of every filter then share a scale."""
+            if len(items) == 1:     # nothing to align: just the name the combination expects
+                return [f'cd "{cwd}"', f"load {items[0][0]}", f"save {out_name}", ""]
+
+            def _scale(item):
+                geo = session_geometry(item[1][0]) if item[1] else None
+                return -(geo[2] if geo and geo[2] else 0.0)
+            items = sorted(items, key=_scale)
+            tmp = os.path.join(cwd, f"merge_tmp_{tag}")
+            if os.path.isdir(tmp):
+                shutil.rmtree(tmp)
+            os.makedirs(tmp, exist_ok=True)
+            out = [f'cd "{cwd}"']
+            for i, (name, sessions) in enumerate(items, 1):
+                # Each stack solved alone, with its own focal length / pixel size
+                out += [f"load {name}",
+                        "platesolve " + " ".join(platesolve_args(sessions)),
+                        f'save "merge_tmp_{tag}/img_{i}"']
+            stack = "stack r_merge_ rej 3 3 -norm=addscale -maximize -overlap_norm -output_norm"
+            if rgb:
+                stack += " -rgb_equal"
+            # "Feather edges" ticked: the footprint of the smaller instrument no longer
+            # shows as a rectangle in the merged stack (user's M 42, Dec 2026)
+            if self.feather_checkbox.isChecked():
+                stack += f" -feather={self.feather_spinbox.value()}"
+            out += [f"cd merge_tmp_{tag}", "link merge_",
+                    "seqplatesolve merge_ -catalog=localgaia",
+                    "seqapplyreg merge_ -framing=max",
+                    stack + f" -out=../{out_name}",
+                    "cd ..",
+                    f"# PYTHON_CLEANUP {tmp}", ""]
+            return out
+
+        def _extracted(sub):
+            return any("seqextract_HaOIII" in "\n".join(l) for p, l in generated_scripts
+                       if os.path.basename(p) == f"01_stack_{_safe(sub)}.ssf")
+
+        merge_lines = []
+        for flt in orig_groups:
+            subs = [k for k in groups if origin[k] == flt]
+            if len(subs) < 2:
+                continue
+            flt_safe = _safe(flt)
+            extracted = [k for k in subs if _extracted(k)] if _is_dualband(flt) else []
+            plain = [k for k in subs if k not in extracted]
+            if extracted and plain:
+                # a dual-band filter split between CFA stacks (Ha / OIII extracted) and RGB stacks
+                keep_extracted = len(extracted) >= len(plain)
+                self.siril.log(
+                    f"[{flt}] WARNING: some instruments' stacks are Ha / OIII extracted, others RGB - "
+                    f"only the {'extracted' if keep_extracted else 'RGB'} ones are merged.", LogColor.SALMON)
+                extracted, plain = (extracted, []) if keep_extracted else ([], plain)
+            merge_lines += [f"# Merge the {flt} stacks of the different instruments: "
+                            + ", ".join(subs)]
+            if extracted:
+                merge_lines += _merge([(f"stack_{_safe(k)}_Ha", groups[k]) for k in extracted], f"stack_{flt_safe}_Ha", False, f"{flt_safe}_Ha")
+                merge_lines += _merge([(f"stack_{_safe(k)}_OIII", groups[k]) for k in extracted], f"stack_{flt_safe}_OIII", False, f"{flt_safe}_OIII")
+            else:
+                merge_lines += _merge([(f"stack_{_safe(k)}", groups[k]) for k in plain], f"stack_{flt_safe}", True, flt_safe)
+        if merge_lines:
+            merge_lines = ["requires 1.4.0", ""] + merge_lines
+
+        # The combination works on the original filters
+        groups = orig_groups
+
         # ── Combination script ────────────────────────────────────────────────
         if not single and hint not in ("single", "manual"):
             filter_keys = list(groups.keys())
@@ -4141,7 +4543,7 @@ class PreprocessingInterface(QMainWindow):
                 "requires 1.2.0",
                 f'cd "{cwd}"',
                 "",
-            ]
+            ] + merge_lines
 
             if hint == "HaRGB":
                 dual  = next((k for k in filter_keys if _is_dualband(k)), filter_keys[0])
@@ -4157,9 +4559,6 @@ class PreprocessingInterface(QMainWindow):
                     for p, l in generated_scripts
                     if d_safe in os.path.basename(p)
                 )
-                # Retrieve the Ha blend ratio from the UI widget
-                ha_ratio  = round(self.ha_blend_spinbox.value(), 2)
-                rgb_ratio = round(1.0 - ha_ratio, 2)
                 single_dwarf = data.get("single_dwarf", True)
 
                 # ── Decide alignment strategy ─────────────────────────────
@@ -4183,13 +4582,38 @@ class PreprocessingInterface(QMainWindow):
                 else:
                     # No per-session coords — fall back to Dwarf comparison
                     needs_platesolve = not single_dwarf
+                # Image size / plate scale of the two groups, read in their
+                # lights: a different scale (Mini against D3) needs the
+                # astrometric registration even when the pointings are alike;
+                # the same geometry (the same Dwarf, two filters) keeps the
+                # fast star registration. Unknown: the test above stands.
+                same_geo = same_geometry(list(groups.get(astro, [])) + list(groups.get(dual, [])))
+                if same_geo is False:
+                    needs_platesolve = True
+                self.siril.log(
+                    f"[HaRGB] alignment: {'astrometric (plate solve)' if needs_platesolve else 'star registration'}"
+                    f" - same geometry: {same_geo}, single_dwarf: {single_dwarf}",
+                    LogColor.BLUE,
+                )
 
                 # ── Alignment step ────────────────────────────────────────
-                # The two stacks must be aligned before combining.
-                # - same Dwarf (single_dwarf) → star-based registration, fast
-                # - different Dwarf(s)        → astrometric plate solving,
-                #   handles different pixel scales / fields of view
+                # The stacks (broadband colour, Ha, OIII) must be aligned
+                # before combining.
+                # - same geometry (same Dwarf, two filters) → star-based
+                #   registration, fast
+                # - other scale / field → astrometric plate solving, handles
+                #   different pixel scales / fields of view
+                # Three images: broadband, Ha, OIII. With a Duo-Band RGB stack
+                # (no extraction) the Ha is its R channel and the OIII the mean
+                # of its G and B channels.
+                ha_gain   = round(self.ha_blend_spinbox.value(), 2)
+                oiii_g    = round(self.oiii_g_spinbox.value(), 2)
+                oiii_b    = round(self.oiii_b_spinbox.value(), 2)
+                starless  = self.starless_checkbox.isChecked()
+                subsky    = self.subsky_checkbox.isChecked()
+                SUB = ['subsky 1'] if subsky else []
                 ha_stack  = f"stack_{d_safe}_Ha" if dual_was_extracted else f"stack_{d_safe}"
+                oiii_stack = f"stack_{d_safe}_OIII" if dual_was_extracted else None
                 lines += [
                     f"# ── Align {a_safe} and {d_safe} stacks before combining ──",
                 ]
@@ -4198,7 +4622,7 @@ class PreprocessingInterface(QMainWindow):
                 # Wipe it first: if a previous attempt for this object failed
                 # or was interrupted before its "# PYTHON_CLEANUP align_tmp"
                 # ran, stale FITS files left over from that run would get
-                # swept into "link align_" alongside img_1/img_2, producing
+                # swept into "link align_" alongside img_1/img_2/img_3, producing
                 # a sequence with more frames than expected and breaking
                 # "register align_" (file-not-found on align_0000N.fit).
                 align_tmp = os.path.join(cwd, "align_tmp")
@@ -4206,106 +4630,191 @@ class PreprocessingInterface(QMainWindow):
                     shutil.rmtree(align_tmp)
                 os.makedirs(align_tmp, exist_ok=True)
 
-                if not needs_platesolve:
+                if needs_platesolve:
                     lines += [
-                        f"# Same Dwarf / close field — star-based registration (fast, no catalogue needed)",
-                        f"# Work in a dedicated sub-folder so link/convert only sees these two stacks",
-                        f'cd "{cwd}"',
-                        f"load stack_{a_safe}",
-                        f'save "align_tmp/img_1"',
-                        f"load {ha_stack}",
-                        f'save "align_tmp/img_2"',
-                        f"cd align_tmp",
-                        f"link align_",
-                        f"register align_",
-                        f"seqapplyreg align_",
-                        f"",
-                        f"# r_align_00001 = {a_safe}, r_align_00002 = {d_safe}",
-                        f"# Split aligned Astro into R/G/B",
-                        f"load r_align_00001",
-                        f"split astro_r astro_g astro_b",
-                        f"",
+                        "# Other scale / field offset > 0.5° — astrometric registration (requires Gaia local)",
+                        "requires 1.4.0",
                     ]
-                    if dual_was_extracted:
-                        lines += [
-                            f"# Aligned Duo-Band Ha mono — save back to CWD",
-                            f"load r_align_00002",
-                            f'save "aligned_ha"',
-                            f'cd "{cwd}"',
-                            f"",
-                        ]
-                        ha_src = "align_tmp/aligned_ha"
-                    else:
-                        lines += [
-                            f"# Split aligned Duo-Band RGB to extract Ha (R channel)",
-                            f"load r_align_00002",
-                            f"split duoband_ha duoband_g duoband_b",
-                            f'cd "{cwd}"',
-                            f"",
-                        ]
-                        ha_src = "align_tmp/duoband_ha"
                 else:
                     lines += [
-                        f"# Different Dwarf / field offset > 0.5° — astrometric registration (requires Gaia local)",
-                        f"requires 1.4.0",
-                        f'cd "{cwd}"',
-                        f"load stack_{a_safe}",
-                        f'save "align_tmp/img_1"',
-                        f"load {ha_stack}",
-                        f'save "align_tmp/img_2"',
-                        f"cd align_tmp",
-                        f"link align_",
-                        f"seqplatesolve align_ -catalog=localgaia",
-                        f"seqapplyreg align_ -framing=max",
-                        f"",
-                        f"# r_align_00001 = {a_safe}, r_align_00002 = {d_safe}",
-                        f"load r_align_00001",
-                        f"split astro_r astro_g astro_b",
-                        f"",
+                        "# Same Dwarf / same geometry — star-based registration (fast, no catalogue needed)",
                     ]
-                    if dual_was_extracted:
-                        lines += [
-                            f"load r_align_00002",
-                            f'save "aligned_ha"',
-                            f'cd "{cwd}"',
-                            f"",
-                        ]
-                        ha_src = "align_tmp/aligned_ha"
-                    else:
-                        lines += [
-                            f"load r_align_00002",
-                            f"split duoband_ha duoband_g duoband_b",
-                            f'cd "{cwd}"',
-                            f"",
-                        ]
-                        ha_src = "align_tmp/duoband_ha"
-
-                f_astro_r = "align_tmp/astro_r"
                 lines += [
-                    f"# Blend Ha with Astro R: R = Ha×{ha_ratio} + Astro_R×{rgb_ratio}",
-                    f"# This preserves natural star colors while boosting nebula signal",
-                    f'pm "${ha_src}$ * {ha_ratio} + ${f_astro_r}$ * {rgb_ratio}" -rescale',
-                    f"save ha_blended",
+                    "# Work in a dedicated sub-folder so link/convert only sees these images",
+                    f'cd "{cwd}"',
+                ]
+                # Plate solve: each image alone first (seqplatesolve would apply the
+                # first image's focal length / pixel size to all of them); only the
+                # pointing is given, the merged stacks' headers hold their own optics
+                def _solve(sessions):
+                    if not needs_platesolve:
+                        return []
+                    return ["platesolve " + " ".join(platesolve_args(sessions, optics=False))]
+                lines += [f"load stack_{a_safe}"] + _solve(groups.get(astro, [])) + ['save "align_tmp/img_1"']
+                lines += [f"load {ha_stack}"] + _solve(groups.get(dual, [])) + ['save "align_tmp/img_2"']
+                if oiii_stack:
+                    lines += [f"load {oiii_stack}"] + _solve(groups.get(dual, [])) + ['save "align_tmp/img_3"']
+                lines += ["cd align_tmp", "link align_"]
+                if needs_platesolve:
+                    # -framing=current: every image on the frame of the reference
+                    # (the broadband), so they all have the same size - pm refuses
+                    # images of other dimensions (with max, 2685x1540 against
+                    # 2670x1515 in the user's M 42 log, Dec 2026). The merge of the
+                    # stacks above stays on max: stack takes any size.
+                    lines += [
+                        "seqplatesolve align_ -catalog=localgaia",
+                        "seqapplyreg align_ -framing=current",
+                    ]
+                else:
+                    lines += [
+                        "register align_",
+                        "seqapplyreg align_",
+                    ]
+                lines += [
                     "",
-                    f"rgbcomp ha_blended ./align_tmp/astro_g ./align_tmp/astro_b",
-                    f"# rgbcomp always outputs 'composed_rgb' — rename it",
-                    f"load composed_rgb",
+                    f"# r_align_00001 = {a_safe}, r_align_00002 = {d_safe}"
+                    + (" Ha, r_align_00003 = OIII" if oiii_stack else " (RGB)"),
+                    "# Broadband colour image. DwarfLab stacks have a coloured sky (light pollution:",
+                    "# R well above G and B): a linked stretch keeps it and the whole image comes",
+                    "# out red (user's M 42, Dec 2026). Each channel is stretched on its own: the",
+                    "# sky comes out neutral. A colour calibration (SPCC / PCC) of the broadband",
+                    "# stack remains better for the colours of the objects.",
+                    "load r_align_00001",
+                ] + SUB + [
+                    'save "astro_lin"',
+                    "autostretch",
+                    'save "astro_c"',
+                    "",
+                ]
+                if oiii_stack:
+                    lines += [
+                        "# Aligned Duo-Band Ha and OIII (mono)",
+                        "load r_align_00002",
+                    ] + SUB + [
+                        'save "aligned_ha"',
+                        "load r_align_00003",
+                    ] + SUB + [
+                        'save "aligned_oiii"',
+                        f'cd "{cwd}"',
+                        "",
+                    ]
+                else:
+                    lines += [
+                        "# Split aligned Duo-Band RGB: Ha = R channel, OIII = mean of G and B",
+                        "load r_align_00002",
+                        "split duoband_ha duoband_g duoband_b",
+                        "load duoband_ha",
+                    ] + SUB + [
+                        'save "aligned_ha"',
+                        f'cd "{cwd}"',
+                        'pm "($align_tmp/duoband_g$ + $align_tmp/duoband_b$) / 2"',
+                    ] + SUB + [
+                        'save "align_tmp/aligned_oiii"',
+                        "",
+                    ]
+                lines += [
+                    "# Each narrowband channel stretched on its own (mono)",
+                    "load align_tmp/aligned_ha",
+                    "autostretch",
+                    'save "align_tmp/ha_s"',
+                    "load align_tmp/aligned_oiii",
+                    "autostretch",
+                    'save "align_tmp/oiii_s"',
+                    "",
+                ]
+                if starless:
+                    lines += [
+                        "# Ha without its stars too: the blend goes into the starless broadband,",
+                        "# the Ha stars would add red stars on top of the ones put back at the end",
+                        "load align_tmp/ha_s",
+                        "save ha_s_c",
+                        "load ha_s_c",
+                        "starnet -nostarmask",
+                        "load starless_ha_s_c",
+                        'save "align_tmp/ha_s"',
+                        "",
+                    ]
+                if starless:
+                    lines += [
+                        "# Stars apart (StarNet, set up in Siril's preferences): the narrowband is",
+                        "# blended into the starless broadband, the stars put back at the end.",
+                        "load align_tmp/astro_c",
+                        "save astro_c",
+                        "load astro_c",
+                        "starnet",
+                        "load starless_astro_c",
+                        "split sl_r sl_g sl_b",
+                        "",
+                    ]
+                else:
+                    lines += [
+                        "load align_tmp/astro_c",
+                        "split sl_r sl_g sl_b",
+                        "",
+                    ]
+                lines += [
+                    "# HaRGB blend on the stretched images:",
+                    f"#   R = max(Astro_R, Ha × {ha_gain})",
+                    f"#   G = Astro_G + OIII × {oiii_g}",
+                    f"#   B = Astro_B + OIII × {oiii_b}",
+                    f'pm "max($sl_r$, $align_tmp/ha_s$ * {ha_gain})"',
+                    "save blend_r",
+                    f'pm "min(1, $sl_g$ + $align_tmp/oiii_s$ * {oiii_g})"',
+                    "save blend_g",
+                    f'pm "min(1, $sl_b$ + $align_tmp/oiii_s$ * {oiii_b})"',
+                    "save blend_b",
+                    "",
+                    "rgbcomp blend_r blend_g blend_b",
+                    "# rgbcomp always outputs 'composed_rgb'",
+                    "load composed_rgb",
+                ]
+                if starless:
+                    lines += [
+                        "# Stars back with a screen blend: 1 - (1 - image) × (1 - stars)",
+                        'pm "1 - (1 - $composed_rgb$) * (1 - $starmask_astro_c$)"',
+                    ]
+                lines += [
                     f"save final_{obj}_HaRGB",
                     "",
-                    f"# Cleanup intermediate files — keep only stack_*.fit and final_*.fit",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'align_tmp')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'ha_blended.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'composed_rgb.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'astro_r.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'astro_g.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'astro_b.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'duoband_ha.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'duoband_g.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'duoband_b.fit')}",
-                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'aligned_ha.fit')}",
+                    "# ── Linear version (not stretched): to process further in Siril ──",
+                    "# Same blend as above, on the linear images. The Ha and the OIII are first",
+                    "# matched to the broadband channel they are added to (linear_match: scale and",
+                    "# offset), as their levels are not the same. No star separation here, no",
+                    "# colour calibration: the sky is as coloured as in the stack (SPCC / PCC,",
+                    "# background extraction and stretch are for you to do).",
+                    "load align_tmp/astro_lin",
+                    "split lin_r lin_g lin_b",
+                    "load align_tmp/aligned_ha",
+                    "linear_match lin_r 0 0.92",
+                    'save "align_tmp/ha_lin_m"',
+                    "load align_tmp/aligned_oiii",
+                    "linear_match lin_g 0 0.92",
+                    'save "align_tmp/oiii_lin_m"',
+                    f'pm "max($lin_r$, $align_tmp/ha_lin_m$ * {ha_gain})"',
+                    "save blend_lr",
+                    f'pm "$lin_g$ + $align_tmp/oiii_lin_m$ * {oiii_g}"',
+                    "save blend_lg",
+                    f'pm "$lin_b$ + $align_tmp/oiii_lin_m$ * {oiii_b}"',
+                    "save blend_lb",
+                    "rgbcomp blend_lr blend_lg blend_lb",
+                    "load composed_rgb",
+                    f"save final_{obj}_HaRGB_linear",
                     "",
+                    "# Cleanup intermediate files — keep only stack_*.fit and final_*.fit",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'align_tmp')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'composed_rgb.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'blend_*.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'lin_*.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'sl_*.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'astro_c.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'starless_astro_c.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'ha_s_c.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'starless_ha_s_c.fit')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'starmask_astro_c.fit')}",
+                    "",
+                    # The images are already stretched (autostretch above): no
+                    # second autostretch before the JPEG
                     f"load final_{obj}_HaRGB",
-                    "autostretch",
                     f"savejpg final_{obj}_HaRGB 95",
                 ]
 
@@ -4360,6 +4869,25 @@ class PreprocessingInterface(QMainWindow):
                 f.write("\n".join(lines))
             self.siril.log(f"Combination script saved: {ssf_path}", LogColor.GREEN)
             generated_scripts.append((ssf_path, lines))
+
+        elif merge_lines:
+            # One filter (or a manual combination) but several instruments:
+            # their stacks still have to be merged
+            lines = [
+                f"# Dwarfium Megastack — {obj} — merge of the per-instrument stacks",
+                "# Run AFTER all 01_stack_*.ssf scripts",
+                f'cd "{cwd}"',
+                "",
+            ] + merge_lines
+            ssf_path = os.path.join(cwd, "02_combine_merge.ssf")
+            with open(ssf_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+            self.siril.log(f"Merge script saved: {ssf_path}", LogColor.GREEN)
+            generated_scripts.append((ssf_path, lines))
+            if hint == "manual":
+                self.siril.log(
+                    "Manual combination — run the stack scripts, the merge script, then combine "
+                    "the stacked files in Siril GUI.", LogColor.SALMON)
 
         elif hint == "manual":
             self.siril.log(
@@ -4691,7 +5219,8 @@ class PreprocessingInterface(QMainWindow):
                 # else APASS from a VizieR mirror, else the AAVSO's comparison
                 # stars (online_compstars())
                 out = os.path.join(work, csv_name)
-                if not self._local_gaia_compstars(star, out) and not online_compstars(star, out)[0]:
+                runner = ScriptRunner(self.siril, work, self._build_log)
+                if not runner.local_gaia_compstars(star, out) and not online_compstars(star, out)[0]:
                     raise
             # The plate solved green image, measured with astropy (measure_star)
             self.siril.cmd("save", "solved_" + base)
@@ -5171,7 +5700,7 @@ class PreprocessingInterface(QMainWindow):
             f"Parsing '{path}'",
             LogColor.BLUE,
         )
-        skip_folders = ["Thumbnail", "", "Solving_Failed", "CALI_FRAME", "DWARF_DARK"]
+        skip_folders = ["Thumbnail", "", "Solving_Failed", "CALI_FRAME", "DWARF_DARK", "_PHOTOMETRY"]
         session_folders = []
         sessions = []
 
