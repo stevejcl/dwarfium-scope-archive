@@ -154,6 +154,16 @@ def backup_path(backup_dir: str, new_dir: str) -> str:
     return os.path.join(backup_dir, os.path.basename(os.path.normpath(new_dir)) + "_before_repair")
 
 
+def _check_space(files: list[tuple[str, str]], folder: str, removed=()) -> None:
+    """Raises when the files don't fit on folder's drive (removed: the files
+    deleted there first)."""
+    from api.dwarf_backup_fct import missing_disk_space
+    short = missing_disk_space(files, folder, removed)
+    if short:
+        needed, free = (size / 1024 ** 3 for size in short)
+        raise OSError(f"not enough free space, {needed:.2f} GB needed, {free:.2f} GB free ({folder}) - nothing changed")
+
+
 def backup_new_session(plan: dict, new_dir: str, backup_dir: str) -> tuple[str, int]:
     """Copies the new session's files the repair removes or replaces (its
     images, stacked.jpg, stacked-16..., shotsInfo.json) into
@@ -162,6 +172,8 @@ def backup_new_session(plan: dict, new_dir: str, backup_dir: str) -> tuple[str, 
     when a copy fails - nothing changed on the Dwarf then."""
     folder = backup_path(backup_dir, new_dir)
     targets = list(plan["remove"]) + [dst for _, dst in plan["copy"] if os.path.isfile(dst)]
+    _check_space([(path, os.path.join(folder, os.path.relpath(path, new_dir))) for path in dict.fromkeys(targets)],
+                 folder)
     count = 0
     for path in dict.fromkeys(targets):
         rel = os.path.relpath(path, new_dir)
@@ -185,6 +197,8 @@ error."""
         raise ValueError(plan["error"])
     for warning in plan["warnings"]:
         log(f"⚠️ {warning}")
+    # Before anything is removed from the new session
+    _check_space(plan["copy"], new_dir, plan["remove"])
     if backup_dir:
         folder, count = backup_new_session(plan, new_dir, backup_dir)
         plan["backup"] = folder

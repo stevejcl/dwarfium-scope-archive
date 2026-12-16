@@ -1754,7 +1754,7 @@ async def repair_mosaic_session(old_session_path: str, new_session_path: str, lo
                     if files_are_different(str(old_file), str(new_panel / old_file.name)):
                         result_copy = await run.io_bound(safe_copy2, str(old_file), str(new_panel / old_file.name))
                         if not result_copy:
-                            raise Exception(f"Copy failed without exception: {str(src_file)}")
+                            raise Exception(f"Copy failed without exception: {str(old_file)}")
                     else:
                         safe_print(f"Skipping {old_file.name} (unchanged)")
 
@@ -1888,20 +1888,20 @@ async def repair_mosaic_session(old_session_path: str, new_session_path: str, lo
         return _err_path(stacked_path) if not final_status else stacked_path
 
     except Exception as error:
-        print(f"Repair error: {error}")
-        return None
+        print_log(f"❌ Repair error: {error}", log)
+        raise     # its reason shown by the page
 
 
 # =========================================================
 # MERGE LOGIC (backup helper)
 # =========================================================
 
-async def backup_merge_files(work_primary: str) -> dict | None:
+async def backup_merge_files(work_primary: str) -> dict:
     """
     Backup all files that merge_mosaic will overwrite.
-    Returns a dict mapping original_path -> backup_path, or None on failure.
+    Returns a dict mapping original_path -> backup_path; raises on failure.
     """
-    work_path = Path(work_primary)
+    work_path = Path(win_long_path(work_primary))   # a mosaic's panel files: over 260 characters
     backup_dir = Path(tempfile.mkdtemp(prefix="mosaic_backup_"))
     backed_up = {}
 
@@ -1946,7 +1946,7 @@ async def backup_merge_files(work_primary: str) -> dict | None:
     except Exception as e:
         print(f"  ⚠️ Backup failed: {e}")
         shutil.rmtree(str(backup_dir), ignore_errors=True)
-        return None
+        raise     # its reason shown by the page
 
 
 async def restore_merge_files(backed_up: dict) -> None:
@@ -2195,8 +2195,8 @@ async def merge_mosaic(old_path_str, new_path_str, copy_intermediate_files, log,
         return stacked
 
     except Exception as e:
-        print_log(f"Merge error: {e}", log)
-        return None
+        print_log(f"❌ Merge error: {e}", log)
+        raise     # its reason shown by the page
 
 async def reset_panel_images(primary_path_str, new_path_str, log, progress_bar, cancel_event):
     """Restore original stacked-16*.png, stacked.jpg and shotsInfo.json from primary session."""

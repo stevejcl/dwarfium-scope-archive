@@ -459,6 +459,7 @@ TRANSLATIONS: dict[str, str] = {
     "transfer_interrupted":         "⚠️ Last transfer was interrupted: {copied}/{total} files copied from {src}. You can restart the transfer to complete it.",  # TODO
     "disk_space_short":             "Not enough free space: {needed} GB needed, {free} GB free ({path})",  # TODO
     "sessions_partly_transferred":  "{done} of {total} session(s) transferred",  # TODO
+    "disk_full":                    "Disk full ({file})",  # TODO
     "disk_full_msg":                "❌ Disk full — transfer stopped after {verified}/{total} files.",  # TODO
     "sessions_indexed":             "✅ {copied}/{total} files — {dwarf} dwarf + {backup} backup sessions indexed",  # TODO
     "force_reset_transfer":         "⚠️ Force Reset Transfer State",  # TODO
@@ -1028,6 +1029,7 @@ TRANSLATIONS: dict[str, str] = {
     "no_sessions_error":            "No Sessions in error.",  # TODO
     "mosaic_scale":                 "Scale",  # TODO
     "mosaic_repair_back_to_dwarf":  "The mosaic has been repaired on the DWARF. Restart the device to make it appear in the album.",  # TODO
+    "mosaic_dwarf_copy_failed":     "Repaired files not all copied to the Dwarf ({copied}/{total}), the session stays in error: {error}",  # TODO
     "mosaic_copy_failed_notify":    '❌ Copy failed: {e}',  # TODO
     "mosaic_error_notify":          '❌ Error: {e}',  # TODO
     "mosaic_done_result_shown":     '✅ Done! Result image displayed below.',  # TODO

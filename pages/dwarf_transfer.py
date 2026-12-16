@@ -1040,9 +1040,12 @@ class TransferApp:
             self._safe_ui(lambda: self.progress_label.set_text(t("full_backup_starting", total=total_files) if isFullBackup else t("starting_copy", total=total_files)))
         # Local drives only: the sizes on the Dwarf (FTP) are not known here
         short = None
-        # (Repair empties the destination first)
-        if self.transfert_mode_select.value != "FTP" and self.mode != "Repair":
-            short = await run.io_bound(missing_disk_space, list_files, dest_path)
+        if self.transfert_mode_select.value != "FTP":
+            # Repair empties the destination's panels first
+            removed = []
+            if self.mode == "Repair":
+                removed = await run.io_bound(lambda: [f for f in Path(dest_path).glob("*/**/*") if f.is_file()])
+            short = await run.io_bound(missing_disk_space, list_files, dest_path, removed)
         if short:
             needed, free = (f"{size / 1024 ** 3:.2f}" for size in short)
             msg = t("disk_space_short", needed=needed, free=free, path=os.path.basename(os.path.normpath(dest_path)))
@@ -1334,7 +1337,8 @@ class TransferApp:
 
     def _notify_failure(self, msg):
         """A failed transfer: the message stays until it is closed."""
-        self._safe_ui(lambda: ui.notify(msg, type="negative", timeout=0, close_button=True, multi_line=True))
+        self._safe_ui(lambda: ui.notify(msg, type="negative", timeout=0, close_button=True, multi_line=True,
+                                         classes="[overflow-wrap:anywhere]"))
 
     def _start_progress_timer(self):
         """The progress display on (it stops by itself at the end of a

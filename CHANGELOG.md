@@ -23,6 +23,11 @@
 - Transfer: the free space is checked before each session is copied (not over Wi-Fi/FTP); a session that does not fit is not started.
 - Transfer of several sessions: when one fails (disk full), the sessions already copied are still analysed, and the result says how many were transferred and why it stopped, instead of "2 sessions transferred".
 - Transfer: the message of a failed transfer is now shown, and stays until it is closed.
+- Mosaic Merge / Repair: the free space is checked before anything is removed or copied; a failure says why ("Disk full"...) and its message stays until it is closed.
+- Mosaic Repair: a session is no longer marked as repaired when its files could not be copied back to the Dwarf.
+- Mosaic Merge: no longer stops at once ("merge aborted") when the work folder's paths exceed 260 characters.
+- Mosaic Merge / Repair: no longer stops after "Accept" when the page is slow to answer (large images): the end of the process was skipped without any message.
+- Repair of a failed session: the free space is checked before the new session's images are removed from the Dwarf.
 - Quality score: a session whose drive is disconnected keeps its score when scored again, instead of getting a lower one.
 - Command line: the analysis no longer fails once finished.
 - Prepare for Siril: no more freeze or disconnection with many sessions (900+): the list is shown page by page with small images, and the file is generated in the background, about 5 times faster.
