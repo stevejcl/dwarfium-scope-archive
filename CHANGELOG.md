@@ -14,6 +14,8 @@
 ### Fixed
 - Explore: the selected object's view is restored after rescoring, including for "[ALL]" entries.
 - Explore: selecting "[ALL SESSIONS]" or opening a session no longer freezes for about 20 seconds ("Connection lost") when its network drive is disconnected; the session's details are shown with a message.
+- Explore: opening a session with photometry results no longer freezes on disconnected network drives (O-C diagram).
+- All pages: after a brief disconnection, the page keeps working instead of losing its database access ("'NoneType' object..." error).
 
 ## [V3.4.8] - 2026-12-08
 ### Added
