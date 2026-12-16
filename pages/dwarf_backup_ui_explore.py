@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from glob import glob
 from nicegui import app, run, ui, background_tasks
-from api.dwarf_backup_db import DB_NAME, connect_db
+from api.dwarf_backup_db import DB_NAME, close_db, connect_db
 from components.session_notes import session_notes_widget
 from api import sky_map_hidden
 from api.dark_library_legacy import folder_firmware
@@ -72,6 +72,8 @@ ALL_SESSIONS = "[ALL SESSIONS]"
 # sessions lists (the dropdown and the one under it)
 DENSE_LIST_MIN = 10
 DENSE_LIST_SESSION_MIN = 14
+# "Prepare for Siril": sessions shown at a time in its list
+SIRIL_PICKER_PAGE = 30
 # The sessions' gallery and the mouse wheel: a session per notch (100 px in
 # Chrome / Edge), its image once it stopped that long, thumbnails loaded ahead
 GALLERY_WHEEL_STEP_PX = 100
@@ -3423,35 +3425,45 @@ class ExploreApp(DbPageMixin):
 
         preview_dialog.open()
     
-    def _get_thumb_url(self, lbl, idx):
-        thumb_url = None
+    def _get_session_images(self, labels, dwarf_id):
+        """{label: (small image, image)} of these sessions, None for the ones
+        without. Reads the disks: to be run with run.io_bound()."""
+        return {lbl: self._get_session_image(lbl, self.label_to_index.get(lbl), dwarf_id) for lbl in labels}
+
+    def _get_session_image(self, lbl, idx, dwarf_id):
+        if idx is None or idx >= len(self.all_files_rows):
+            return None
         row = self.all_files_rows[idx]
         file_path = row[1]
         backup_path = row[6]
         try:
             full_path = get_Backup_fullpath(
-                self.conn, backup_path, "", file_path, self.get_selected_dwarf_id()
+                self.conn, backup_path, "", file_path, dwarf_id, skip_offline=True
             )
             if full_path and os.path.exists(full_path):
-                thumb_url = full_path
+                small = os.path.join(os.path.dirname(full_path), "stacked_thumbnail.jpg")
+                return (small if os.path.exists(small) else full_path), full_path
         except Exception as ex:
             print(f"[siril_picker] thumbnail resolution failed for {lbl}: {ex}")
-        finally:
-            return thumb_url
+        return None
 
     async def open_siril_session_picker_dialog(self):
         """Open a dialog listing all sessions for the current object, each with
         a checkbox (same label presentation as the main session list), plus
         Select all / Deselect all buttons. On confirm, generates the Siril
         megastack JSON from the checked sessions.
+
+        SIRIL_PICKER_PAGE sessions are shown at a time: with all of them and
+        their images (957 sessions, user-reported Dec 2026) the page froze,
+        then lost its connection.
         """
         labels = self._session_labels or list(self.label_to_index.keys())
         if len(labels) < 2:
             ui.notify(t("siril_megastack_min2"), type="warning")
             return
 
-        checked = set()
-        checkboxes = {}
+        checked = set()       # of all the pages
+        checkboxes = {}       # of the page shown
         stack_mode_holder = {"value": "raw"}
 
         with ui.dialog() as dialog, ui.card().classes("p-4 gap-3 w-full max-w-screen-lg").style("min-height: 80vh;"):
@@ -3465,68 +3477,70 @@ class ExploreApp(DbPageMixin):
             ui.separator()
 
             with ui.row().classes("items-center gap-4"):
-                select_all_cb = ui.checkbox(t("select_all"))
+                select_all_cb = ui.checkbox(t("select_all"), on_change=lambda e: toggle_all(e.value))
                 ui.button(t("deselect_all"), on_click=lambda: toggle_all(False)).props("flat dense")
+                count_label = ui.label(f"0 / {len(labels)}").classes("text-sm text-grey")
 
             def toggle_all(state: bool):
-                select_all_cb.value = state
-                for lbl, cb in checkboxes.items():
-                    cb.value = state
+                checked.clear()
                 if state:
-                    checked.update(checkboxes.keys())
-                else:
-                    checked.clear()
-
-            def on_select_all_change(e):
-                toggle_all(e.value)
-
-            select_all_cb.on_value_change(on_select_all_change)
+                    checked.update(labels)
+                select_all_cb.value = state
+                for cb in checkboxes.values():
+                    cb.value = state
+                count_label.text = f"{len(checked)} / {len(labels)}"
 
             def set_checked(lbl, state):
-                cb = checkboxes[lbl]
-                cb.value = state          # updates the display of the box
                 if state:
-                    checked.add(lbl)
-                else:
-                    checked.discard(lbl)  # updates the status
-
-            def on_cb_change(e, lbl):
-                if e.value:
                     checked.add(lbl)
                 else:
                     checked.discard(lbl)
+                if lbl in checkboxes:
+                    checkboxes[lbl].value = state   # updates the display of the box
+                count_label.text = f"{len(checked)} / {len(labels)}"
 
-            with ui.scroll_area().classes("w-full").style("max-height: 65vh; min-height: 500px;"):
-                for lbl in labels:
-                    with ui.row().classes("items-center gap-2 flex-nowrap"):
-                        cb = ui.checkbox(on_change=lambda e, l=lbl: set_checked(l, e.value)).classes("shrink-0")
-                        checkboxes[lbl] = cb
+            with ui.scroll_area().classes("w-full").style("max-height: 65vh; min-height: 500px;") as scroll:
+                rows_area = ui.column().classes("w-full gap-2")
 
-                        # --- popup  ---
-                        idx = self.label_to_index.get(lbl)
-                        if idx is not None:
-                            thumb_url = await run.io_bound(self._get_thumb_url, lbl, idx)
+            async def show_page(number):
+                first = (number - 1) * SIRIL_PICKER_PAGE
+                page_labels = labels[first:first + SIRIL_PICKER_PAGE]
+                checkboxes.clear()
+                rows_area.clear()
+                image_slots = {}
+                with rows_area:
+                    for lbl in page_labels:
+                        with ui.row().classes("items-center gap-2 flex-nowrap"):
+                            checkboxes[lbl] = ui.checkbox(
+                                value=lbl in checked, on_change=lambda e, l=lbl: set_checked(l, e.value)
+                            ).classes("shrink-0")
+                            # keeps the lines aligned, also without an image
+                            image_slots[lbl] = ui.element("div").classes("w-16 h-16 shrink-0")
+                            # The label remains clickable for checking/unchecking.
+                            ui.label(lbl).classes("break-all cursor-pointer").on(
+                                "click", lambda e, l=lbl: set_checked(l, l not in checked)
+                            )
+                scroll.scroll_to(percent=0)
 
-                            if thumb_url:
-                                img = ui.image(thumb_url).classes(
-                                    "w-16 h-16 shrink-0 rounded object-cover cursor-pointer"
-                                ).props("fit=cover")
-
-                                img.on(
-                                    "click",
-                                    lambda e, url=thumb_url, l=lbl: self._show_siril_thumbnail_preview(url, l, set_checked, l in checked),
-                                )
-                            else:
-                                # maintains line alignment even without preview
-                                ui.element("div").classes("w-16 h-16 shrink-0")
-
-                        # The label remains clickable for checking/unchecking.
-                        ui.label(lbl).classes("break-all cursor-pointer").on(
-                            "click", lambda e, l=lbl: set_checked(l, not checkboxes[l].value)
+                images = await run.io_bound(self._get_session_images, page_labels, self.get_selected_dwarf_id())
+                for lbl, found in (images or {}).items():
+                    slot = image_slots[lbl]
+                    if not found or slot.is_deleted:    # another page shown meanwhile
+                        continue
+                    with slot:
+                        ui.image(found[0]).classes(
+                            "w-16 h-16 rounded object-cover cursor-pointer"
+                        ).props("fit=cover loading=lazy").on(
+                            "click",
+                            lambda e, url=found[1], l=lbl: self._show_siril_thumbnail_preview(url, l, set_checked, l in checked),
                         )
-                        #ui.label(lbl).classes("break-all cursor-pointer").on(
-                        #    "click", lambda e, l=lbl, c=cb: (setattr(c, "value", not c.value))
-                        #)
+
+            if len(labels) > SIRIL_PICKER_PAGE:
+                ui.pagination(
+                    1, (len(labels) - 1) // SIRIL_PICKER_PAGE + 1, direction_links=True,
+                    on_change=lambda e: show_page(e.value),
+                ).props("max-pages=7").classes("self-center")
+
             ui.separator()
 
             # Stacking mode — "stacked_panels" uses each session's (or each
@@ -3549,7 +3563,7 @@ class ExploreApp(DbPageMixin):
                 ui.button(t("cancel"), on_click=dialog.close).props("flat color=grey")
 
                 async def on_confirm():
-                    selected = list(checked)
+                    selected = [lbl for lbl in labels if lbl in checked]
                     if len(selected) < 2:
                         ui.notify(t("siril_megastack_min2"), type="warning")
                         return
@@ -3559,6 +3573,7 @@ class ExploreApp(DbPageMixin):
                 ui.button(t("prepare_siril"), on_click=on_confirm).props("color=primary")
 
         dialog.open()
+        await show_page(1)
 
     async def prepare_siril_json(self):
         """Generate siril JSON for the current object's session(s).
@@ -3674,12 +3689,19 @@ class ExploreApp(DbPageMixin):
 
         self.loading_spinner.set_visibility(True)
         try:
-            data = await generate_siril_megastack_json(
-                self.conn,
-                selected_rows,
-                self.current_backup_location or "",
-                stack_mode=stack_mode,
-            )
+            backup_location = self.current_backup_location or ""
+
+            def _generate():
+                # In a thread, with its own connection: it reads every
+                # session's folder, the page stays connected meanwhile
+                conn = connect_db(self.database)
+                try:
+                    return asyncio.run(generate_siril_megastack_json(
+                        conn, selected_rows, backup_location, stack_mode=stack_mode))
+                finally:
+                    close_db(conn)
+
+            data = await run.io_bound(_generate)
         except Exception as e:
             ui.notify(t("fits_json_error", error=e), type="negative")
             self.loading_spinner.set_visibility(False)
@@ -3691,7 +3713,9 @@ class ExploreApp(DbPageMixin):
             if len(unreachable) == 1:
                 ui.notify(t("folder_not_exist", path=unreachable[0].get("session_dir", "")), color="negative")
             else:
-                paths = ", ".join(s.get("session_name", "") for s in unreachable)
+                paths = ", ".join(s.get("session_name", "") for s in unreachable[:5])
+                if len(unreachable) > 5:
+                    paths += f"… (+{len(unreachable) - 5})"
                 ui.notify(t("folder_not_exist", path=paths), color="negative")
 
         json_str = json.dumps(data, indent=2, ensure_ascii=False)

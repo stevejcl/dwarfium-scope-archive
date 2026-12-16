@@ -16,6 +16,9 @@
 - Explore: selecting "[ALL SESSIONS]" or opening a session no longer freezes for about 20 seconds ("Connection lost") when its network drive is disconnected; the session's details are shown with a message.
 - Explore: opening a session with photometry results no longer freezes on disconnected network drives (O-C diagram).
 - All pages: after a brief disconnection, the page keeps working instead of losing its database access ("'NoneType' object..." error).
+- Prepare for Siril: no more freeze or disconnection with many sessions (900+): the list is shown page by page with small images, and the file is generated in the background, about 5 times faster.
+- Prepare for Siril: sessions whose coordinates are written as text ("0h42m46s") no longer make it fail.
+- Siril script: choosing an archive no longer stops on sessions with an incomplete shotsInfo.json ("KeyError: 'ir'").
 
 ## [V3.4.8] - 2026-12-08
 ### Added
