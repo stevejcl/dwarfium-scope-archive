@@ -3,7 +3,7 @@
 SPDX-License-Identifier: GPL-3.0-or-later
 
 Dwarfium Session Selector
-Version 1.0.5
+Version 1.0.6
 """
 
 """
@@ -21,6 +21,8 @@ ChangeLog:
             (a, b in the window), optional StarNet star separation (stars back by screen blend)
             filters holding several instruments (D3 + Mini) are split into one stack per instrument
             Standalone Version: Support photometry from a session folder, can add flat and dark files manually
+    1.0.6   The "Build failed" message now shows the failed command or step, its error and the log location
+            Choosing an archive no longer stops on sessions with an incomplete shotsInfo.json
 """
 
 from genericpath import exists
@@ -112,8 +114,8 @@ except ImportError:   # Scope Archive (HEADLESS): the classes defined, never sho
     QWidget = None
 
 APP_NAME = "Dwarfium Archive Selector"
-VERSION = "1.0.5"
-BUILD = "20261208"
+VERSION = "1.0.6"
+BUILD = "20261216"
 AUTHOR = "Stefan Schmidt-Bilkenroth"
 
 PRESET_FILE = "dwarfium-archive-select.json"
@@ -2827,11 +2829,8 @@ class Session:
         self.dec = None
         self.min_temp = None
         self.max_temp = None
-        try:
-            self.prettydate = datetime.strptime(date, "%Y-%m-%d-%H-%M-%S-%f")
-        except:
-            self.siril.log(f"Invalid date format: {date}", LogColor.RED)
-            return None
+        # ValueError when it isn't a date: the folder is skipped (parse_foldername)
+        self.prettydate = datetime.strptime(date, "%Y-%m-%d-%H-%M-%S-%f")
 
         self.calendardate = datetime(
             self.prettydate.year,
@@ -5654,9 +5653,29 @@ class PreprocessingInterface(QMainWindow):
                 )
             self.session_listbox.addItems(self.session_list)
             first = self.selected_target.sessions[0]
-            self.info_box.setText(f"RA: {first.ra:.2f}\nDEC:{first.dec:.2f}\n")
+            ra, dec = (f"{v:.2f}" if isinstance(v, (int, float)) else (v or "unknown")
+                       for v in (first.ra, first.dec))
+            self.info_box.setText(f"RA: {ra}\nDEC:{dec}\n")
             thumb = QPixmap(first.thumbnail).scaledToHeight(self.thumb.height())
             self.thumb.setPixmap(thumb)
+
+    def read_shots_info(self, path):
+        """A session's shotsInfo.json as a dict, empty when missing or unreadable"""
+        for name in ("shotsInfo.json", "shotsinfo.json"):
+            info_file = os.path.join(path, name)
+            if not os.path.isfile(info_file):
+                continue
+            try:
+                with open(info_file, encoding="utf-8") as fp:
+                    info = json.load(fp)
+                if isinstance(info, dict):
+                    return info
+                error = "unexpected content"
+            except (OSError, ValueError) as e:
+                error = e
+            self.siril.log(f"Cannot read {info_file}: {error}", LogColor.SALMON)
+            break
+        return {}
 
     def parse_foldername(self, path):
         """Helper function parsing folder names according to usualy Dwarf Lab naming scheme"""
@@ -5675,20 +5694,23 @@ class PreprocessingInterface(QMainWindow):
                     LogColor.BLUE,
                 )
             else:
-                session = Session(
-                    path, parts[2], parts[3], parts[5], parts[7], parts[8]
-                )
-                # add more info from shotsinfo.json if avaliable
-                if os.path.isfile(os.path.join(path, "shotsinfo.json")):
-                    with open(path + os.sep + "shotsinfo.json") as fp:
-                        info = json.load(fp)
-                        session.ir = info["ir"]
-                        session.taken = info["shotsTaken"]
-                        session.stacked = info["shotsStacked"]
-                        session.ra = info["RA"]
-                        session.dec = info["DEC"]
-                        session.min_temp = info["minTemp"]
-                        session.max_temp = info["maxTemp"]
+                try:
+                    session = Session(
+                        path, parts[2], parts[3], parts[5], parts[7], parts[8]
+                    )
+                except ValueError:
+                    self.siril.log(f"Invalid date in the path name '{foldername}'", LogColor.BLUE)
+                    return None
+                # add more info from shotsInfo.json if available - some of it may
+                # be missing (older DWARF firmware: no temperatures, no filter)
+                info = self.read_shots_info(path)
+                session.ir = info.get("ir") or "unknown"
+                session.taken = info.get("shotsTaken") or 0
+                session.stacked = info.get("shotsStacked") or 0
+                session.ra = info.get("RA")
+                session.dec = info.get("DEC")
+                session.min_temp = info.get("minTemp")
+                session.max_temp = info.get("maxTemp")
                 if not os.path.isfile(session.thumbnail):
                     session.thumbnail = ""
                 return session
