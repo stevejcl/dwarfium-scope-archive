@@ -20,6 +20,9 @@
 - Backup Configuration: analysing or checking a disconnected drive now says its folder can't be reached, instead of "not enough values to unpack" or every session in error.
 - Report: the sizes of a disconnected drive are no longer scanned session by session; a message says the drive can't be reached.
 - Home, Transfer, Mosaic, Dark Library, Import Session, Dwarf and Analyze All: no more freeze when a network drive is disconnected; a transfer from or to it doesn't start, with a message.
+- Transfer: the free space is checked before each session is copied (not over Wi-Fi/FTP); a session that does not fit is not started.
+- Transfer of several sessions: when one fails (disk full), the sessions already copied are still analysed, and the result says how many were transferred and why it stopped, instead of "2 sessions transferred".
+- Transfer: the message of a failed transfer is now shown, and stays until it is closed.
 - Quality score: a session whose drive is disconnected keeps its score when scored again, instead of getting a lower one.
 - Command line: the analysis no longer fails once finished.
 - Prepare for Siril: no more freeze or disconnection with many sessions (900+): the list is shown page by page with small images, and the file is generated in the background, about 5 times faster.

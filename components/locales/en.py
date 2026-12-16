@@ -454,6 +454,8 @@ TRANSLATIONS: dict[str, str] = {
     "last_transfer_interrupted":    "Last transfer interrupted — {mode} | {dwarf} → {backup} | {session} ({copied}/{total} files) at {ts}",
     "transfer_already_running":     "A transfer is already running ({copied}/{total} files copied).",
     "transfer_interrupted":         "⚠️ Last transfer was interrupted: {copied}/{total} files copied from {src}. You can restart the transfer to complete it.",
+    "disk_space_short":             "Not enough free space: {needed} GB needed, {free} GB free ({path})",
+    "sessions_partly_transferred":  "{done} of {total} session(s) transferred",
     "disk_full_msg":                "❌ Disk full — transfer stopped after {verified}/{total} files.",
     "sessions_indexed":             "✅ {copied}/{total} files — {dwarf} dwarf + {backup} backup sessions indexed",
     "force_reset_transfer":         "⚠️ Force Reset Transfer State",

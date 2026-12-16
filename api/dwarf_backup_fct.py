@@ -328,6 +328,30 @@ def _err_path(p):
     return p.with_stem(p.stem + "_err") if p else None
 
 # --- Main safe copy ---
+def missing_disk_space(files, dest_path):
+    """(needed, free) in bytes when the (source, destination) files don't fit
+    on dest_path's volume, else None - also when it can't be known. A file that
+    replaces another one only counts for the difference."""
+    folder = os.path.abspath(dest_path)
+    while not os.path.isdir(folder):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+    try:
+        needed = 0
+        for src_file, dst_file in files:
+            needed += os.path.getsize(src_file)
+            try:
+                needed -= os.path.getsize(dst_file)
+            except OSError:
+                pass   # not there yet
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        return None
+    return (needed, free) if needed > free else None
+
+
 def safe_copy2(
     src_file: str,
     dst_file: str,
