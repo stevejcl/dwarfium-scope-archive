@@ -13,6 +13,7 @@
 
 ### Fixed
 - Explore: the selected object's view is restored after rescoring, including for "[ALL]" entries.
+- Explore: selecting "[ALL SESSIONS]" no longer freezes for about 20 seconds ("Connection lost") when a network drive is disconnected.
 
 ## [V3.4.8] - 2026-12-08
 ### Added

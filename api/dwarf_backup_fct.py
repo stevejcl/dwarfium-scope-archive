@@ -32,6 +32,7 @@ import astropy.units as u
 
 from api.dso_catalog_files import CATALOG_FILE, load_catalog_entries, latest_mtime
 from api.archive_paths import RESULT_DIRS
+from api.drive_access import network_drive_offline
 SKY_CATALOG_FILE = os.path.join("db","dso_sky_search_catalog.json")
 UNKNOWN = "unknown"
 MOSAIC_UNKNOWN = "mosaic_unknown"
@@ -408,7 +409,9 @@ def get_effective_parent(path):
         return os.path.basename(os.path.dirname(os.path.dirname(path)))
     return parent
 
-def get_Backup_fullpath (conn, location, subdir, filename, dwarf_id = None):
+def get_Backup_fullpath (conn, location, subdir, filename, dwarf_id = None, skip_offline = False):
+    """skip_offline: a network drive that doesn't answer is not waited for (about
+    20 s in Windows) - the local copy if there is one, else ""."""
     full_path = ""
     if location:
         full_path = location
@@ -421,11 +424,15 @@ def get_Backup_fullpath (conn, location, subdir, filename, dwarf_id = None):
     else:
         full_path = filename
 
+    offline = skip_offline and network_drive_offline(full_path)
+    if offline and not dwarf_id:
+        return ""
+
     # use local_copy if not connected
-    if not os.path.isdir(os.path.dirname(full_path)) and dwarf_id:
+    if (offline or not os.path.isdir(os.path.dirname(full_path))) and dwarf_id:
         local_Dwarf_dir = get_local_dwarf_dir(conn, dwarf_id)
         test_path = os.path.join(local_Dwarf_dir, filename)
-        full_path = test_path if os.path.isdir(os.path.dirname(test_path)) else full_path
+        full_path = test_path if os.path.isdir(os.path.dirname(test_path)) else ("" if offline else full_path)
 
     return full_path
 

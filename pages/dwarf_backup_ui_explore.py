@@ -2842,7 +2842,8 @@ class ExploreApp(DbPageMixin):
             info_stack = t("restack") if is_Restacked(session_dir) else t("taken")
             details_session = f"⚙️ Exp {exp}, Gain {gain}, {astro_filter} 📊 Stacks {stacks}"
 
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id())
+            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id(),
+                                             skip_offline=True)
             base_folder = full_path.replace("\\", "/").rsplit(file_path.replace("\\", "/"), 1)[0]
             object_name,_ =  get_name_object(descriptionDB)
 
@@ -2895,7 +2896,8 @@ class ExploreApp(DbPageMixin):
             info_stack = t("restack") if is_Restacked(session_dir) else t("taken")
             details_session = f"⚙️ Exp {exp}, Gain {gain}, {astro_filter} 📊 Stacks {stacks}"
 
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id())
+            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id(),
+                                             skip_offline=True)
             base_folder = full_path.replace("\\", "/").rsplit(file_path.replace("\\", "/"), 1)[0]
             object_name,_ =  get_name_object(descriptionDB)
 
