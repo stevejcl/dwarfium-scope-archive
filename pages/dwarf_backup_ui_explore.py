@@ -694,9 +694,22 @@ class ExploreApp(DbPageMixin):
                 )
             if match:
                 oid, dso_id, is_group = match
-                self.loading_spinner.set_visibility(True)
-                ui.timer(0.1, lambda o=oid, d=dso_id, g=is_group, sid=current_sid:
-                         self._handle_object_click_work(o, d, g, session_id=sid), once=True)
+                # Through _handle_object_click(): its timer is made in the page's
+                # client. A bare ui.timer here ran in a slot whose parent was
+                # deleted by the list rebuild, and _mobile_go_right()'s
+                # ui.run_javascript raised "parent element ... has been deleted"
+                self._handle_object_click(oid, self.selected_object,
+                                          self.selected_object_description,
+                                          dso_id, is_group, current_sid)
+            elif self.selected_object_id is None and getattr(self, "_last_click", None):
+                # "[ALL]" entry of an object: its own click shown again
+                # Through _handle_object_click(), as the [ALL SESSIONS] view above:
+                # its timer is made in the page's client, not in the slot of the
+                # list being rebuilt ("parent element ... has been deleted")
+                oid, dso_id, is_group = self._last_click
+                self._handle_object_click(oid, self.selected_object,
+                                          self.selected_object_description,
+                                          dso_id, is_group, current_sid)
             else:
                 print(f"[Score] No match found for selected_object_id={self.selected_object_id} name='{self.selected_object}'")
 
@@ -1191,6 +1204,9 @@ class ExploreApp(DbPageMixin):
         self.selected_object_id = oid
         self.selected_object_description = desc 
         self.selected_object_is_group = is_group
+        # Kept to show the same view again after a rescoring: an "[ALL]" entry
+        # (oid None) is not in self.objects, it can't be found back by its name
+        self._last_click = (oid, dso_id, is_group)
         fn = lambda: self._handle_object_click_work(oid, dso_id, is_group, session_id)
         _client = getattr(self, '_ui_client', None)
         if _client:
@@ -2048,6 +2064,17 @@ class ExploreApp(DbPageMixin):
                 # --- Session Notes + score button (need backup_entry_id) ---
                 _be_id = get_backup_entry_id_by_dwarf_data(self.conn, dwarf_data_id)
                 _quality_str = f" - {t('image_quality')} {_qdot} {_qstr2}" if self.mode != "dwarf" else ""
+                # Star size measured on the stacked FITS (tools/quality_scan.py): why a
+                # long session can score low. Columns missing before the first scoring.
+                if _quality_str and _be_id:
+                    try:
+                        _f = self.conn.execute(
+                            "SELECT focus_fwhm_arcsec, focus_roundness FROM SessionQuality WHERE backup_entry_id = ?",
+                            (_be_id,)).fetchone()
+                        if _f and _f[0]:
+                            _quality_str += f" | FWHM {_f[0]:.1f}\" r={_f[1]:.2f}"
+                    except Exception:
+                        pass
                 with ui.row().classes('w-full gap-x-8 gap-y-0 items-center'):
                     ui.item(f"📊 {stacks} {t('stacked_shots') if stacks > 1 else t('stacked_shots_one')} {exposure_time}{_quality_str}").classes(color)
                     if not _qscore and _be_id and self.mode != "dwarf":

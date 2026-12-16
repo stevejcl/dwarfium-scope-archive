@@ -1,5 +1,19 @@
 # Changelog
 
+## [V3.4.9] - 2026-12-16
+
+### Added
+- Explore: show the star size (FWHM) and roundness measured on the stacked image, next to the quality score.
+- Siril script: the "Build failed" message now shows the failed command or step, its error and the log location.
+
+### Changed
+- Quality score: now takes sharpness into account. Sessions with blurred or elongated stars score lower, with a reduced penalty above 6 hours of exposure. Mosaics are not affected by this.
+- Quality score: more gradual exposure scale (1h = 50, 3h = 80, 6h = 100); it previously reached its maximum at about 2h45.
+- Existing scores only change when a session is scored again.
+
+### Fixed
+- Explore: the selected object's view is restored after rescoring, including for "[ALL]" entries.
+
 ## [V3.4.8] - 2026-12-08
 ### Added
 - Add Timezone to Observation locations
