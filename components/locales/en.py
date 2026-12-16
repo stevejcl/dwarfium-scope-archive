@@ -1438,6 +1438,7 @@ TRANSLATIONS: dict[str, str] = {
     "photometry_combined":        "All {count} sessions of the star, put together:",
     "explore_no_image":           "Pick a session to see its image",
     "explore_image_missing":        "This session has no image to show",
+    "explore_drive_offline":        "Drive {drive} is disconnected: the session's files can't be read.",
     "explore_image_unreachable":    "Image not available: path not found: {path}",
     "explore_image_unreachable_dwarf": "Image not available: path not found (Dwarf not connected?): {path}",
     "explore_plan_no_coords":     "No coordinates for this object (sessions, object or catalog)",

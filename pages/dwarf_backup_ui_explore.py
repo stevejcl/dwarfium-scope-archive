@@ -231,6 +231,7 @@ class ExploreApp(DbPageMixin):
         self.selected_path = ""
         self.selected_DeleteEntryInfo = None
         self.current_session_row = None
+        self.session_offline = False   # the selected session's network drive doesn't answer
         self.current_backup_location = None
         self.classified_label = None
         self.expanded_nodes = set()
@@ -1448,8 +1449,6 @@ class ExploreApp(DbPageMixin):
             file_path = files[0][1]
             backup_path = files[0][6]  # location from BackupDrive or USB Dwarf
 
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path)
-            
             select_file = [file_path]
             self.label_to_index[file_path] = 0
             self.file_list.set_options(select_file, value=select_file[0])
@@ -1967,8 +1966,15 @@ class ExploreApp(DbPageMixin):
             # display Values
             info_stack = t("restack") if is_Restacked(session_dir) else t("taken")
             star_icon = '⭐ ' if is_favorite else '☆ '
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id())
-            self.selected_path = os.path.dirname(full_path)
+            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id(),
+                                             skip_offline=True)
+            # Its network drive disconnected: what the database knows is shown,
+            # nothing read on the drive (Windows waits about 20 s, the page
+            # frozen) - no folder selected, so no action on it either
+            self.session_offline = not full_path
+            if self.session_offline:
+                full_path = os.path.join(backup_path or "", file_path)
+            self.selected_path = "" if self.session_offline else os.path.dirname(full_path)
             self.current_session_full_dir = self.selected_path
             self.fg_fix_icon.visible = (self.mode == "backup" and "_WIDE_" in os.path.basename(self.selected_path).upper()
                                         and foreground_fix.can_repair(self.selected_path))
@@ -2004,7 +2010,7 @@ class ExploreApp(DbPageMixin):
             _qstr = f"  {_quality_stars(_qscore)}" if _qscore is not None else ""
             details.append(f"📊 Stacks: {bad_icon}{stacks}{_qstr}")
 
-            self.astro_files = check_files(full_path)
+            self.astro_files = {} if self.session_offline else check_files(full_path)
 
             with self.details_files:
                 label = ui.item_label(f"{details_files_text}").props('header').classes('text-bold').props('clickable').classes(f'cursor-pointer {self.get_hover_class()} transition-colors duration-200 rounded')
@@ -2051,7 +2057,7 @@ class ExploreApp(DbPageMixin):
                 
                 # get exposure for Restacked session
                 exposure_time = format_seconds_hms(exp_value * stacks)
-                if is_Restacked(session_dir):
+                if is_Restacked(session_dir) and not self.session_offline:
                     if "_MOSAIC_" in full_path:
                         exposure_time = format_seconds_hms(get_total_mosaic_exposure(os.path.dirname(full_path)))
                     else:
@@ -2125,7 +2131,7 @@ class ExploreApp(DbPageMixin):
                     # shown here) - said, with the way to repair it
                     from api.session_repair import missing_stack
                     failed_capture = (repair_row["status"] == "ERROR") if repair_row else (
-                        "_MOSAIC_" not in session_dir.upper() and missing_stack(os.path.dirname(full_path)))
+                        not self.session_offline and "_MOSAIC_" not in session_dir.upper() and missing_stack(os.path.dirname(full_path)))
                     if failed_capture:
                         with ui.item():
                             with ui.row().classes("items-center gap-2"):
@@ -2143,7 +2149,7 @@ class ExploreApp(DbPageMixin):
 
                 # --- Merge in progress badge (from repairInfo.json on disk) ---
                 repair_info_path = os.path.join(os.path.dirname(full_path), "repairInfo.json")
-                if os.path.exists(repair_info_path):
+                if not self.session_offline and os.path.exists(repair_info_path):
                     try:
                         import json as _json
                         with open(repair_info_path, "r", encoding="utf-8") as _f:
@@ -2277,6 +2283,20 @@ class ExploreApp(DbPageMixin):
         self.details_preview.clear()
         self.preview_image_type = get_extension(preview_image_path)
         self.preview_image_path = preview_image_path
+
+        if self.session_offline:
+            self.nb_fits_files = self.nb_failed_fits_files = None
+            self.nb_tiff_files = self.nb_failed_tiff_files = None
+            self.nb_trash_frames = 0
+            self.fullscreen_image.visible = False
+            self.preview_image.visible = False
+            drive = os.path.splitdrive(preview_image_path)[0]
+            self.no_image_label.text = t('explore_drive_offline', drive=drive)
+            with self.details_preview:
+                ui.item_label(t('explore_drive_offline', drive=drive)).props('header').classes('text-red-600 text-bold p-4')
+                ui.item(f"{t('filename')}: {preview_image_path}").classes('text-sm py-0 min-h-0 leading-tight')
+                self.get_details_presence_label(preview_image_path, "")
+            return
 
         # convert Fits for preview
         preview_image_path = await self.set_preview(self.preview_image_path)
@@ -2505,7 +2525,8 @@ class ExploreApp(DbPageMixin):
                 result_on_Dwarf = get_session_present_in_Dwarf(self.conn, session_dir)
                 print(f"result_on_Dwarf: {result_on_Dwarf}")
                 if result_on_Dwarf:
-                    dwarf_full_path = get_Backup_fullpath (self.conn, result_on_Dwarf[2], "", result_on_Dwarf[3], self.get_selected_dwarf_id())
+                    dwarf_full_path = get_Backup_fullpath (self.conn, result_on_Dwarf[2], "", result_on_Dwarf[3], self.get_selected_dwarf_id(),
+                                                           skip_offline=True)   # "": its drive doesn't answer
                     print(f"dwarf_full_path: {dwarf_full_path}")
                     if is_path_local_dwarf_dir(dwarf_full_path):
                         return {
@@ -2514,7 +2535,7 @@ class ExploreApp(DbPageMixin):
                             .on('click', lambda: self.open_folder(os.path.dirname(dwarf_full_path))) \
                             .classes("text-green-600 pl-4 pr-4 pb-4 cursor-pointer hover:underline")
                         }
-                    elif os.path.isdir(os.path.dirname(dwarf_full_path)):
+                    elif dwarf_full_path and os.path.isdir(os.path.dirname(dwarf_full_path)):
                         self.path_result_on_dwarf = os.path.dirname(dwarf_full_path)
                         return {
                             self._presence_header(f"Actually available on {result_on_Dwarf[1]}", self._dwarf_copy_url(result_on_Dwarf), "pb-4"),
@@ -2536,9 +2557,12 @@ class ExploreApp(DbPageMixin):
                         self.conn, 
                         result_on_backupDrive[2],
                         "",
-                        result_on_backupDrive[4]
+                        result_on_backupDrive[4],
+                        skip_offline=True
                     )
-                    if os.path.isdir(os.path.dirname(backup_full_path)):
+                    if not backup_full_path:   # its network drive doesn't answer: the path only
+                        backup_full_path = os.path.join(result_on_backupDrive[2] or "", result_on_backupDrive[4])
+                    elif os.path.isdir(os.path.dirname(backup_full_path)):
                         self.path_result_on_backupDrive = os.path.dirname(backup_full_path)
                     return {
                         self._presence_header(t("backup_available_on"), self._backup_copy_url(result_on_backupDrive)),

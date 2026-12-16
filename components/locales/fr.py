@@ -1440,6 +1440,7 @@ TRANSLATIONS: dict[str, str] = {
     "photometry_combined":        "Les {count} sessions de l'étoile, réunies :",
     "explore_no_image":           "Choisissez une session pour voir son image",
     "explore_image_missing":        "Cette session n'a pas d'image à afficher",
+    "explore_drive_offline":        "Le lecteur {drive} est déconnecté : les fichiers de la session ne peuvent pas être lus.",
     "explore_image_unreachable":    "Image non disponible : chemin introuvable : {path}",
     "explore_image_unreachable_dwarf": "Image non disponible : chemin introuvable (Dwarf non connecté ?) : {path}",
     "explore_plan_no_coords":     "Pas de coordonnées pour cet objet (sessions, objet ou catalogue)",
