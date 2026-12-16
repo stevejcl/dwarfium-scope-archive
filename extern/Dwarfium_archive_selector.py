@@ -4987,9 +4987,12 @@ class PreprocessingInterface(QMainWindow):
             QMessageBox.information(self, "Build complete", "All scripts ran successfully."
                                     + ("\n\n" + "\n".join(summary) if summary else ""))
         else:
+            failed, why = runner.error or ("", "")
             QMessageBox.critical(
                 self, "Build failed",
-                "A command failed while running the scripts.\nCheck the Siril log for details."
+                (f"Failed in {ssf_name}:\n{failed}\n\nError: {str(why) or type(why).__name__}" if failed
+                 else f"{ssf_name} did not finish.")
+                + f"\n\nDetails in Siril's log and in:\n{self._build_log_path}"
             )
 
     def _build_log(self, text, new=False):
@@ -5788,11 +5791,14 @@ class ScriptRunner:
         self.run_photometry = None
         self.options, self.roots, self.notes = {}, [], []
         self.summary = None
+        self.error = None   # (the step or command that failed, why), for Build Sessions' message
 
     def run_script(self, ssf_path, lines):
         """True when every line ran; False on a failed command or a stop
-        (in build_sessions.log). Raises SirilGone when Siril is gone."""
+        (in build_sessions.log), the failure in self.error. Raises SirilGone
+        when Siril is gone."""
         ran_ok = True
+        self.error = None
         for raw_line in lines:
             line = raw_line.strip()
             if not line:
@@ -5840,6 +5846,7 @@ class ScriptRunner:
                 self.build_log(line)
                 folder, seq_name, solve_args = line[len("# PYTHON_PLATESOLVE"):].strip().split("|")
                 if not self.platesolve_images(folder, seq_name, solve_args.split()):
+                    self.error = (f"plate solve of {seq_name}", "no image could be solved")
                     ran_ok = False
                     break
                 continue
@@ -5870,6 +5877,7 @@ class ScriptRunner:
                     self.build_log(f"  no AAVSO sequence for {star}: {why} - untick AAVSO sequence "
                                     "(other comparison stars), or request one from the AAVSO (VSP)")
                     self.siril.log(f"[build] No AAVSO sequence for {star}: {why}", LogColor.RED)
+                    self.error = (f"AAVSO sequence for {star}", why)
                     ran_ok = False
                     break
                 else:
@@ -5990,6 +5998,7 @@ class ScriptRunner:
                     self.summary = self.notes + summary
                 except Exception as e:
                     self.siril.log(f"[build] Photometry failed: {e}", LogColor.RED)
+                    self.error = ("photometry", e)
                     ran_ok = False
                     break
                 continue
@@ -5999,6 +6008,7 @@ class ScriptRunner:
                 args = shlex.split(line)
             except ValueError as e:
                 self.siril.log(f"[build] Could not parse line '{line}': {e}", LogColor.RED)
+                self.error = (line, f"could not parse this line: {e}")
                 ran_ok = False
                 break
             if not args:
@@ -6081,6 +6091,7 @@ class ScriptRunner:
                     self.build_log(f"  not found at the AAVSO either: {why}")
                 self.siril.log(f"[build] Command '{line}' failed: {e}", LogColor.RED)
                 self.build_log(f"  failed: {e}")
+                self.error = (line, e)
                 ran_ok = False
                 break
         return ran_ok
