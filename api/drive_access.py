@@ -63,3 +63,17 @@ def network_drive_offline(path: str) -> bool:
         return True
     with _lock:
         return not _state[root][0]
+
+
+# os.path.exists / isdir / isfile, False at once (not after about 20 s) for a
+# disconnected network drive
+def path_exists(path: str) -> bool:
+    return bool(path) and not network_drive_offline(path) and os.path.exists(path)
+
+
+def path_isdir(path: str) -> bool:
+    return bool(path) and not network_drive_offline(path) and os.path.isdir(path)
+
+
+def path_isfile(path: str) -> bool:
+    return bool(path) and not network_drive_offline(path) and os.path.isfile(path)

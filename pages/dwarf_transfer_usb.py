@@ -9,6 +9,7 @@ import hashlib
 import traceback
 from components.menu import menu
 from api.dwarf_backup_fct import scan_backup_folder, win_long_path, sync_dwarf_sessions, create_local_dwarf_dir, get_local_dwarf_dir, safe_copy2, without_frame_trash
+from api.drive_access import network_drive_offline, path_exists
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId
 from components.win_log import WinLog
@@ -92,7 +93,7 @@ class TransferAppUSB:
                     with ui.row().classes('items-center m-4 gap-2'):
                         self.usb_status_label = ui.label("").classes('pb-2')
                         self.refresh_btn = (
-                            ui.button(icon='refresh', on_click=self.check_dir_dwarf)
+                            ui.button(icon='refresh', on_click=self.check_status_dwarf)
                             .props('flat round dense')
                             .bind_visibility_from(self.usb_status_label, 'text', lambda v: (v == "❌ Path not detected."))
                         )
@@ -201,7 +202,7 @@ class TransferAppUSB:
 
     def check_status_dwarf(self):
         if self.dwarf_astroDir:
-           if os.path.exists(self.dwarf_astroDir):
+           if path_exists(self.dwarf_astroDir):
                self.usb_status_label.text = "✅ Path detected."
            else:
                self.usb_status_label.text = "❌ Path not detected."
@@ -230,7 +231,7 @@ class TransferAppUSB:
 
     def check_status_backup(self):
         if self.backup_path:
-           if os.path.exists(self.backup_path):
+           if path_exists(self.backup_path):
                self.backup_status_label.text = "✅ Path detected."
            else:
                self.backup_status_label.text = "❌ Path not detected."
@@ -295,6 +296,10 @@ class TransferAppUSB:
         if not dest_dir:
             self.progress_label.set_text("Select a Destination Directory.")
             return
+        for folder in (src_dir, dest_dir):
+            if network_drive_offline(folder):
+                ui.notify(t("backup_folder_unreachable", path=folder), type="negative", timeout=8000)
+                return
 
         self.cancel_btn.visible = True
         self.StartBackup.visible = False
@@ -306,7 +311,7 @@ class TransferAppUSB:
             dest_path = dest_dir
 
         # Check if destination path exists
-        if os.path.exists(dest_path):
+        if path_exists(dest_path):
             await self.confirm_overwrite(dest_path, isFullBackup)
         else:
             await self.execute_backup(src_dir, dest_path, isFullBackup)

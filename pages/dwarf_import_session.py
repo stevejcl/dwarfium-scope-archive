@@ -28,6 +28,7 @@ import urllib.parse
 
 from nicegui import run, ui
 
+from api.drive_access import path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from api.dwarf_backup_db_api import get_dwarf_detail, get_backup_entries_for_session
 from api.dwarf_backup_fct import (
@@ -89,7 +90,7 @@ def _existing_backups(dwarf_id: int, session: str) -> list[dict]:
         folders = [os.path.join(location or "", astro_dir or "", session_dir or "")]
         if file_path:
             folders.insert(0, os.path.dirname(os.path.join(location or "", file_path)))
-        present = bool(location) and any(os.path.isdir(f) for f in folders)
+        present = bool(location) and any(path_isdir(f) for f in folders)
         if drive_id in seen:
             if present and not seen[drive_id]["present"]:
                 seen[drive_id].update(present=True, entry_id=entry_id)
@@ -124,7 +125,7 @@ def _import_session(dwarf_id: int, session: str, log, progress_cb, dwarf_ip: str
 
         local_dwarf_dir = get_local_dwarf_dir(conn, dwarf_id)
         usb_dir = (usb_dir or "").strip()
-        on_usb = bool(usb_dir) and os.path.isdir(usb_dir)
+        on_usb = bool(usb_dir) and path_isdir(usb_dir)
         if on_usb:
             log.push(f"🔌 USB: {usb_dir}")
             sync_dwarf_sessions(dwarf_id, usb_dir, local_main_dir, session, log, progress_cb)

@@ -15,6 +15,7 @@ import os
 
 from nicegui import app, run, ui
 
+from api.drive_access import path_isdir
 from components.i18n import t
 
 
@@ -57,7 +58,7 @@ def _inside(path: str, root: str | None) -> bool:
 
 async def _page_folder(start_dir: str | None, root: str | None) -> str | None:
     current = os.path.abspath(start_dir or root or os.path.expanduser("~"))
-    if not os.path.isdir(current) or not _inside(current, root):
+    if not path_isdir(current) or not _inside(current, root):
         current = os.path.abspath(root) if root else os.path.expanduser("~")
     state = {"path": current}
 
@@ -153,5 +154,5 @@ async def choose_folder(client, start_dir: str | None = None, root: str | None =
     in the app's window, the in-page picker in a browser (never above
     root there; the caller still checks the native dialog's choice)."""
     if await _in_app_window(client):
-        return await _native_folder(start_dir)
+        return await _native_folder(start_dir if path_isdir(start_dir) else None)
     return await _page_folder(start_dir, root)

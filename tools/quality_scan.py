@@ -795,6 +795,7 @@ def score_entry_ids(db_path: str, entry_ids: list, threshold: float = 40.0) -> i
             'dwarf_type','stacked_fits_path2']
 
     scored = 0
+    reachable = _reachable_folders()
     print(f"quality scoring for: {entry_ids}")
     for eid in entry_ids:
         rows = conn.execute("""
@@ -817,6 +818,8 @@ def score_entry_ids(db_path: str, entry_ids: list, threshold: float = 40.0) -> i
 
         for r in rows:
             session = dict(zip(keys, r))
+            if not reachable(session["drive_location"] or ""):
+                continue     # without its images the score would be wrong: the current one kept
             score_a, det_a = score_metadata(session)
             total_exp_s = det_a.get("total_exp_s", 0.0)
             score_c = None
@@ -857,6 +860,19 @@ def score_entry_ids(db_path: str, entry_ids: list, threshold: float = 40.0) -> i
     print(f"done : {scored}")
     conn.close()
     return scored
+
+def _reachable_folders():
+    """A function telling whether a folder can be read, asked once per folder:
+    a disconnected network drive isn't waited for (about 20 s in Windows)."""
+    from api.drive_access import network_drive_offline
+    known = {}
+
+    def reachable(path):
+        if path not in known:
+            known[path] = not network_drive_offline(path) and os.path.isdir(path)
+        return known[path]
+    return reachable
+
 
 def backup_session_folder(location, astro_dir, session_dir, file_path) -> str | None:
     """The session's folder on its backup drive, None when not found.
@@ -931,12 +947,12 @@ def scan_folder_sizes(db_path: str, entry_ids: list | None = None,
         params.extend(entry_ids)
 
     rows = conn.execute(query, params).fetchall()
+    reachable = _reachable_folders()
+    rows = [r for r in rows if r[2] and reachable(r[2])]     # not a disconnected drive's
     total   = len(rows)
     measured = 0
 
     for done, (eid, session_dir, location, astro_dir, _, file_path) in enumerate(rows, 1):
-        if not location:
-            continue
 
         root = os.path.join(location, astro_dir) if astro_dir else location
         folder = backup_session_folder(location, astro_dir, session_dir, file_path)
@@ -1052,13 +1068,14 @@ def get_sessions_with_sizes(db_path: str,
     rows   = [dict(zip(cols, r)) for r in cursor.fetchall()]
     conn.close()
 
+    reachable = _reachable_folders()
     for r in rows:
         # Its drive reachable but the session's folder gone (moved, or put
         # back on another drive - user-seen Oct 2026: an old entry still
         # listed): the drive needs analyzing again
         location = r.get("drive_location")
         r["backup_missing"] = bool(
-            location and os.path.isdir(location)
+            location and reachable(location)
             and backup_session_folder(location, r.get("drive_astro_dir"), r.get("session_dir"), r.get("file_path")) is None
         )
         sz = r.get("folder_size_bytes")
@@ -1133,6 +1150,7 @@ def scan_dwarf_session_sizes(db_path: str,
     rows = conn.execute(query, params).fetchall()
     total    = len(rows)
     measured = 0
+    reachable = _reachable_folders()
 
     for done, (eid, session_dir, b_dwarf_id, location, astro_dir, _) in enumerate(rows, 1):
         if not session_dir:
@@ -1151,7 +1169,7 @@ def scan_dwarf_session_sizes(db_path: str,
             if row:
                 dwarf_astroDir = row[2] or ""
 
-                if dwarf_astroDir and os.path.isdir(dwarf_astroDir):
+                if dwarf_astroDir and reachable(dwarf_astroDir):
 
                     for candidate in [
                         os.path.join(dwarf_astroDir, session_dir),

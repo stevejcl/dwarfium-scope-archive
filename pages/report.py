@@ -28,6 +28,7 @@ from api.dwarf_backup_fct import (
     format_size,
     show_date_session,
 )
+from api.drive_access import network_drive_offline
 from api.diskinfo import load_disk_info, load_all_disk_info
 from components.i18n import t
 from components.menu import menu
@@ -210,7 +211,7 @@ class ReportApp(DbPageMixin):
         row = get_dwarf_detail(self.conn, dwarf_id)
         if row:
             usb_path = row[2] or ""
-            if usb_path and os.path.isdir(usb_path):
+            if usb_path and not network_drive_offline(usb_path) and os.path.isdir(usb_path):
                 self._dwarf_usb_status.set_text(f"🟢 USB connected: {usb_path} — sizes will use the Dwarf disk")
                 self._dwarf_usb_status.classes(replace="text-xs mt-1 text-green-600")
             else:
@@ -286,7 +287,7 @@ class ReportApp(DbPageMixin):
                 local_path = get_local_dwarf_dir(self.conn, did)
                 dwarf_type_var = self.dwarf_type_map[int(row[3])]
                 # Use USB path for widget if connected, else local
-                loc = usb_path if usb_path and os.path.isdir(usb_path) else local_path
+                loc = usb_path if usb_path and not network_drive_offline(usb_path) and os.path.isdir(usb_path) else local_path
                 # Cache key: always "dwarf" + did, but try USB first
                 cached = load_disk_info("dwarf", did)
                 suffix = ""
@@ -615,7 +616,11 @@ class ReportApp(DbPageMixin):
             with ui.dialog() as dlg, ui.card():
                 ui.label(t("report_force_warning")).classes("text-sm")
                 with ui.row().classes("gap-2 mt-2"):
-                    ui.button(t("confirm"), on_click=lambda: (dlg.close(), self._start_size_scan_force())).props("color=negative")
+                    async def confirmed():
+                        dlg.close()
+                        await self._start_size_scan_force()
+
+                    ui.button(t("confirm"), on_click=confirmed).props("color=negative")
                     ui.button(t("cancel"),  on_click=dlg.close).props("flat")
             dlg.open()
         ui.timer(0, _do, once=True)
@@ -636,8 +641,23 @@ class ReportApp(DbPageMixin):
             dlg.open()
         ui.timer(0, _do, once=True)
 
-    def _start_size_scan_force(self):
+    async def _check_backup_reachable(self):
+        """False, the user told, when the selected backup drive can't be read."""
+        if self._drive_type != "backup" or not self._backup_id:
+            return True
+        location = next((loc for did, loc, _ in self._drive_options.values() if did == self._backup_id), "")
+
+        def _reachable():
+            return bool(location) and not network_drive_offline(location) and os.path.isdir(location)
+        if await run.io_bound(_reachable):
+            return True
+        ui.notify(t("backup_folder_unreachable", path=location), type="negative", timeout=8000)
+        return False
+
+    async def _start_size_scan_force(self):
         if self._scan_running:
+            return
+        if not await self._check_backup_reachable():
             return
         self._scan_running = True
         self._calc_force_btn.props("loading")
@@ -654,8 +674,10 @@ class ReportApp(DbPageMixin):
         self._calc_progress.set_text(t("report_calc_running"))
         background_tasks.create(self._run_dwarf_size_scan(force=True))
 
-    def _start_size_scan(self):
+    async def _start_size_scan(self):
         if self._scan_running:
+            return
+        if not await self._check_backup_reachable():
             return
         self._scan_running = True
         self._calc_btn.props("loading")

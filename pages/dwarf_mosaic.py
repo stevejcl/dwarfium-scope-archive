@@ -20,6 +20,7 @@ from api.dwarf_mosaic_check import (
     get_thumbnail_path,
     orientation_confidence_label,
 )
+from api.drive_access import path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId, get_backupDrive_detail, get_sessions_dwarf, get_sessions_backup, get_session_dwarf_details, get_session_backup_details
@@ -442,7 +443,7 @@ class MosaicApp(DbPageMixin):
         if selected_name in self.backup_data:
             self.BackupId, self.backup_location, self.backup_astrodir = self.backup_data[selected_name]
             self.backup_path = os.path.join(self.backup_location, self.backup_astrodir)
-            if os.path.exists(self.backup_path):
+            if path_exists(self.backup_path):
                 self.backup_status_label.text = t("path_detected")
                 if self.usb_status_label.text != t("path_detected") and self.primary_source_toggle.value == "Dwarf": 
                     self.primary_source_toggle.value = "Backup"
@@ -496,7 +497,7 @@ class MosaicApp(DbPageMixin):
         request = self.repair_request
         if not request or self.mode != "Repair" or self.DwarfId != self.DwarfId_Init:
             return
-        if not self.dwarf_astroDir or not os.path.isdir(self.dwarf_astroDir):
+        if not self.dwarf_astroDir or not path_isdir(self.dwarf_astroDir):
             ui.notify(t("session_repair_dwarf_not_reachable"), type="warning", multi_line=True)
             return
         self.repair_request = None
@@ -541,7 +542,7 @@ class MosaicApp(DbPageMixin):
 
     def check_dir_dwarf(self):
         if self.dwarf_astroDir:
-            if os.path.exists(self.dwarf_astroDir):
+            if path_exists(self.dwarf_astroDir):
                 self.usb_status_label.text = t("path_detected")
             else:
                 self.usb_status_label.text = t("path_not_detected")

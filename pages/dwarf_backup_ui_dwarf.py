@@ -5,6 +5,7 @@ from nicegui import native, app, run, ui
 import os
 import subprocess
 import re
+from api.drive_access import path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_fct import create_local_dwarf_dir, get_local_dwarf_dir, sync_dwarf_sessions, scan_backup_folder, insert_or_get_backup_drive, get_directory_size_format, empty_local_archive_dwarf_dir, get_disk_space_info, check_dwarf_type_mismatch
@@ -245,7 +246,7 @@ class ConfigApp(DbPageMixin):
 
     def check_dir_dwarf(self):
         if self.dwarf_astroDir.value:
-           if os.path.exists(self.dwarf_astroDir.value):
+           if path_exists(self.dwarf_astroDir.value):
                self.dwarf_status = "USB"
                self.usb_status_label.text = t("path_detected")
                # Show USB drive space immediately
@@ -433,7 +434,7 @@ class ConfigApp(DbPageMixin):
         """Open the session folder in the OS file explorer (same logic as explore open_folder)."""
         base = self.dwarf_astroDir.value.strip() if self.dwarf_astroDir.value else ""
         full_path = os.path.normpath(os.path.join(base, session_dir) if base else session_dir)
-        if not os.path.exists(full_path):
+        if not path_exists(full_path):
             ui.notify(t("folder_not_found", path=full_path), type="warning")
             return
         open_folder_on_pc(full_path)
@@ -744,7 +745,7 @@ class ConfigApp(DbPageMixin):
             if not dwarf_location:
                 ui.notify(t("no_usb_location"), type="negative")
                 return
-            if not os.path.isdir(dwarf_location):
+            if not path_isdir(dwarf_location):
                 ui.notify(t("usb_inaccessible"), type="negative")
                 return
         elif self.dwarf_status == "FTP":
@@ -1040,7 +1041,7 @@ class ConfigApp(DbPageMixin):
             # Disk space of the Dwarf device itself (USB only)
             if self._dwarf_usb_disk_widget:
                 usb_path = self.dwarf_astroDir.value.strip() if self.dwarf_astroDir.value else None
-                if usb_path and os.path.exists(usb_path) and self.dwarf_status == "USB":
+                if usb_path and path_exists(usb_path) and self.dwarf_status == "USB":
                     await self._dwarf_usb_disk_widget.refresh(usb_path)
                 else:
                     await self._dwarf_usb_disk_widget.refresh(None)

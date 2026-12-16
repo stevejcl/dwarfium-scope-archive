@@ -24,6 +24,7 @@ from api.dwarf_backup_fct import (
     show_short_date_session, get_total_exposure, get_total_mosaic_exposure, parse_exposure, get_Backup_fullpath, check_files, create_thumbnail, get_session_detail,compute_md5, get_session_file_ref, safe_copy2, get_relative_file_path
 )
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
+from api.drive_access import network_drive_offline
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId, insert_astro_object, get_astro_object_description, get_sessions_backup, get_session_backup_details, get_setting_text, insert_ManualSession, insert_ManualSessionEntry, get_ManualSession_by_entry_id, get_or_create_ManualSessionDrive, update_manual_session
 from api.astrometry_resolver import auto_resolve, get_fits_center_coordinates
@@ -272,7 +273,7 @@ class AddManualSession(DbPageMixin):
         self.existing_files_on_disk = []
         self.existing_files_list.clear()
 
-        if not session_dir or not os.path.exists(session_dir):
+        if not session_dir or network_drive_offline(session_dir) or not os.path.exists(session_dir):
             # Folder not accessible on this machine — hide the panel silently
             self.existing_files_card.visible = False
             return
@@ -752,7 +753,7 @@ class AddManualSession(DbPageMixin):
 
     def check_status_backup(self):
         if self.backup_path:
-           if os.path.exists(self.backup_path):
+           if not network_drive_offline(self.backup_path) and os.path.exists(self.backup_path):
                self.backup_status_label.text = t("path_detected")
            else:
                self.backup_status_label.text = t("path_not_detected")
@@ -951,7 +952,7 @@ class AddManualSession(DbPageMixin):
         tag     = (self.session_tag.value or "").strip()
         effective = self._get_effective_dest_path()
 
-        if os.path.exists(effective):
+        if not network_drive_offline(effective) and os.path.exists(effective):
             if tag:
                 # Directory with this exact tag exists — warn and ask for a new tag
                 self.session_dirname.label = t("already_exists_add_tag", dirname = dirname, tag=tag)

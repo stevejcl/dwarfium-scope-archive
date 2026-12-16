@@ -16,6 +16,7 @@ from api.dwarf_backup_fct_ftp import dwarf_ip_param, ftp_conn, check_ftp_connect
 from api.dwarf_backup_fct_sftp import asyncssh_sftp_session, async_sftp_upload, sftp_clean_subdir_files
 from api.dwarf_backup_fct import safe_copy2, scan_backup_folder, win_long_path, sync_dwarf_sessions, create_local_dwarf_dir, get_local_dwarf_dir, without_frame_trash
 
+from api.drive_access import network_drive_offline, path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from api.archive_paths import RESULT_DIRS
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId
@@ -460,7 +461,7 @@ class TransferApp:
                 else:
                     cali_usb = os.path.join(self.dwarf_astroDir, "CALI_FRAME")
                     legacy_usb = os.path.join(self.dwarf_astroDir, "DWARF_DARK")
-                    sources = [p for p in (cali_usb, legacy_usb) if os.path.isdir(p)] or [cali_usb]
+                    sources = [p for p in (cali_usb, legacy_usb) if path_isdir(p)] or [cali_usb]
                     self.input_src_dir.set_options(sources, value=sources[0])
                     self.src_main_dir = self.dwarf_astroDir if sources != [cali_usb] else cali_usb
                     if len(sources) > 1:
@@ -588,7 +589,7 @@ class TransferApp:
 
     def check_dir_dwarf(self):
         if self.dwarf_astroDir:
-           if os.path.exists(self.dwarf_astroDir):
+           if path_exists(self.dwarf_astroDir):
                self.usb_status_label.text = t("path_detected")
                self.usb_available = True
            else:
@@ -686,7 +687,7 @@ class TransferApp:
 
     def check_status_backup(self):
         if self.backup_path:
-           if os.path.exists(self.backup_path):
+           if path_exists(self.backup_path):
                self.backup_status_label.text = t("path_detected")
            else:
                self.backup_status_label.text = t("path_not_detected")
@@ -841,6 +842,10 @@ class TransferApp:
         if not dest_dir:
             self.progress_label.set_text(t("select_dst_dir"))
             return
+        for folder in (src_dir, dest_dir):
+            if network_drive_offline(folder):
+                ui.notify(t("backup_folder_unreachable", path=folder), type="negative", timeout=8000)
+                return
 
         # Multi-session: if the source dropdown lists several session folders (not the root dir)
         all_src_dirs = list(self.input_src_dir.options) if self.input_src_dir.options else [src_dir]
@@ -898,7 +903,7 @@ class TransferApp:
                 dest_path = dest_dir
 
             # Check if destination path exists
-            if os.path.exists(dest_path):
+            if path_exists(dest_path):
                 await self.confirm_overwrite(dest_path, isFullBackup)
             else:
                 # Launch as background task — user can navigate away
@@ -1462,7 +1467,7 @@ class TransferApp:
         import json as _json
         from datetime import datetime as _dt
         try:
-            journal_dir = self.backup_path if self.backup_path and os.path.isdir(self.backup_path) else dest_dir
+            journal_dir = self.backup_path if self.backup_path and path_isdir(self.backup_path) else dest_dir
             if not journal_dir or not os.path.isdir(journal_dir):
                 return
             journal_path = os.path.join(journal_dir, "transfer_journal.json")
@@ -1503,7 +1508,7 @@ class TransferApp:
         """Read transfer_journal.json from the backup root and show the last entry."""
         import json as _json
         try:
-            if not self.backup_path or not os.path.isdir(self.backup_path):
+            if not self.backup_path or not path_isdir(self.backup_path):
                 return
             journal_path = os.path.join(self.backup_path, "transfer_journal.json")
             if not os.path.isfile(journal_path):
@@ -1547,7 +1552,7 @@ class TransferApp:
             p = app.storage.general.get('transfer_progress', {}) or {}
 
             # Determine journal directory — always the backup root
-            journal_dir = self.backup_path if self.backup_path and os.path.isdir(self.backup_path) else None
+            journal_dir = self.backup_path if self.backup_path and path_isdir(self.backup_path) else None
             if not journal_dir:
                 if self.mode in ('Archive', 'Darks'):
                     journal_dir = dest_path

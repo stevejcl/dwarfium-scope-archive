@@ -31,6 +31,7 @@ from nicegui import ui, app, run
 from components.i18n import t
 from components.session_notes import session_notes_widget
 from api.dwarf_backup_db import DB_NAME, connect_db
+from api.drive_access import network_drive_offline
 from components.db_page_mixin import DbPageMixin
 from components.action_icon import ActionIcon
 from api.dwarf_backup_db_api import (
@@ -218,6 +219,7 @@ class ManualExploreApp(DbPageMixin):
         # Gallery / slideshow state (single-session: images within one session)
         self.gallery_image_data    = []
         self.gallery_current_index = 0
+        self.session_offline = False   # the selected session's network drive doesn't answer
         self.gallery_timer         = None
         self.gallery_timer_anim    = None
         self.gallery_dialog        = None   # persistent dialog
@@ -1172,6 +1174,7 @@ class ManualExploreApp(DbPageMixin):
             dwarf_id=dwarf_id,
         )
         self.selected_path = session_dir
+        self.session_offline = bool(session_dir) and network_drive_offline(session_dir)
         print(self.selected_path)
         preview_path = jpeg_path or stacked_png_path or thumbnail_path 
 
@@ -1242,7 +1245,7 @@ class ManualExploreApp(DbPageMixin):
 
             ui.separator()
             # --- FITS file count for this session ---
-            if session_dir and os.path.isdir(session_dir):
+            if session_dir and not self.session_offline and os.path.isdir(session_dir):
                 fits_count = count_session_fits_files(session_dir)
                 if fits_count > 0:
                     ui.item(f"🔭 {fits_count} {t('fits_files_in_folder')}").classes('text-indigo-500')
@@ -1264,7 +1267,7 @@ class ManualExploreApp(DbPageMixin):
         preview_path = jpeg_path or stacked_png_path or thumbnail_path
 
         # Fallback: DB has no image path — scan the session folder on disk
-        if not preview_path and session_dir and os.path.isdir(session_dir):
+        if not preview_path and session_dir and not self.session_offline and os.path.isdir(session_dir):
             for candidate in ("stacked.jpg", "stacked.jpeg", "stacked.png"):
                 candidate_path = os.path.join(session_dir, candidate)
                 if os.path.isfile(candidate_path):
@@ -1291,6 +1294,15 @@ class ManualExploreApp(DbPageMixin):
             # details_preview is a ui.list, not a Python list
             with self.details_preview:
                 ui.item(text).classes('text-sm py-0 min-h-0 leading-tight')
+
+        if self.session_offline:
+            text = t('explore_drive_offline', drive=os.path.splitdrive(self.selected_path)[0])
+            self.no_image_label.text = text
+            if self.fullscreen_icon:
+                self.fullscreen_icon.visible = False
+            with self.details_preview:
+                ui.item_label(text).props('header').classes('text-red-600 text-bold p-4')
+            return
 
         if not image_path:
             self.no_image_label.text = t('explore_image_missing')
@@ -1322,7 +1334,7 @@ class ManualExploreApp(DbPageMixin):
     def _update_action_buttons(self, is_favorite, backup_entry_id, backup_drive_id, session_dir, session_tag):
         """Show / hide and label the action buttons for the current session."""
         # Open-folder button (only when directory exists on this machine)
-        has_dir = bool(session_dir) and os.path.exists(session_dir)
+        has_dir = bool(session_dir) and not self.session_offline and os.path.exists(session_dir)
         if self.open_folder_icon:
             self.open_folder_icon.visible = has_dir
 
@@ -1330,9 +1342,9 @@ class ManualExploreApp(DbPageMixin):
         if self.edit_session_icon:
             self.edit_session_icon.visible = True
 
-        # Delete
+        # Delete (not while its drive is disconnected: the files would stay)
         if self.delete_session_icon:
-            self.delete_session_icon.visible = True
+            self.delete_session_icon.visible = not self.session_offline
 
         # Link to the associated BackupEntry session in /Explore/
         if self.linked_session_icon:
@@ -1381,7 +1393,7 @@ class ManualExploreApp(DbPageMixin):
 
         full_path = session_dir
         # Pick the available image files
-        if full_path and os.path.isdir(full_path):
+        if full_path and not self.session_offline and os.path.isdir(full_path):
             for fname in sorted(os.listdir(full_path)):
                 ext = os.path.splitext(fname)[1].lower()
                 if ext in ('.jpg', '.jpeg', '.png'):
@@ -1442,7 +1454,7 @@ class ManualExploreApp(DbPageMixin):
             else:
                 full_path = os.path.join(session_dir, os.path.basename(preview_path)) if session_dir else preview_path
 
-            if not os.path.exists(full_path):
+            if network_drive_offline(full_path) or not os.path.exists(full_path):
                 continue
 
             obj_name, _ = get_name_object(description_db)
@@ -1495,7 +1507,7 @@ class ManualExploreApp(DbPageMixin):
             else:
                 full_path = os.path.join(session_dir, os.path.basename(preview_path)) if session_dir else preview_path
 
-            if not os.path.exists(full_path):
+            if network_drive_offline(full_path) or not os.path.exists(full_path):
                 continue
 
             obj_name, _ = get_name_object(description_db)
@@ -1693,7 +1705,7 @@ class ManualExploreApp(DbPageMixin):
 
     def open_folder(self):
         folder = self.selected_path
-        if not folder or not os.path.exists(folder):
+        if not folder or network_drive_offline(folder) or not os.path.exists(folder):
             ui.notify(t("folder_not_found"), color="negative")
             return
         folder = os.path.normpath(folder)
@@ -1759,6 +1771,11 @@ class ManualExploreApp(DbPageMixin):
         # Use the effective path (base/tag) for the physical deletion already in database
         folder = self.selected_entry_data.session_dir
         entry_id = self.selected_entry_data.entry_id
+
+        if folder and network_drive_offline(folder):
+            # Disconnected, not gone: the record is kept
+            ui.notify(t('explore_drive_offline', drive=os.path.splitdrive(folder)[0]), color="negative")
+            return
 
         if folder and not os.path.exists(folder):
             # Folder already gone – just remove the DB record
@@ -1912,7 +1929,9 @@ class ManualExploreApp(DbPageMixin):
             if len(unreachable) == 1:
                 ui.notify(t("folder_not_exist", path=unreachable[0].get("session_dir", "")), color="negative")
             else:
-                paths = ", ".join(s.get("session_name", "") for s in unreachable)
+                paths = ", ".join(s.get("session_name", "") for s in unreachable[:5])
+                if len(unreachable) > 5:
+                    paths += f"… (+{len(unreachable) - 5})"
                 ui.notify(t("folder_not_exist", path=paths), color="negative")
 
         json_str = json.dumps(data, indent=2, ensure_ascii=False)

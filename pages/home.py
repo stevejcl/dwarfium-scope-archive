@@ -6,6 +6,7 @@ import subprocess
 import asyncio
 from pathlib import Path
 
+from api.drive_access import path_exists, path_isfile
 from api.dwarf_backup_db import DB_NAME, start_db, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import insert_default_groups, toggle_favorite, toggle_favorite, toggle_favorite_manual
@@ -182,8 +183,10 @@ class HomeApp(DbPageMixin):
             backup_data_entry = row[12] if len(row) > 12 else None
             fits_path  = row[13] if len(row) > 13 else None
 
-            full_fits_path = get_Backup_fullpath(conn, backup_path, "", fits_path) if fits_path else None
-            full_path = get_Backup_fullpath(conn, backup_path, "", file_path)
+            full_fits_path = get_Backup_fullpath(conn, backup_path, "", fits_path, skip_offline=True) if fits_path else None
+            full_path = get_Backup_fullpath(conn, backup_path, "", file_path, skip_offline=True)
+            if not full_path:
+                continue     # its network drive is disconnected
             base_folder = full_path.replace("\\", "/").rsplit(file_path.replace("\\", "/"), 1)[0]
             object_name = self.get_name_object(astro_object_name, astro_object_description)
 
@@ -195,11 +198,11 @@ class HomeApp(DbPageMixin):
             if "RESTACKED" in full_path:
                 if "_MOSAIC_" in full_path:
                     exposure_time = format_seconds_hms(get_total_mosaic_exposure(os.path.dirname(full_path)))
-                elif full_fits_path and os.path.isfile(full_fits_path):
+                elif full_fits_path and path_isfile(full_fits_path):
                     exposure_time = format_seconds_hms(get_total_exposure(full_fits_path))
 
             url_path = build_preview_url(file_path)
-            if os.path.exists(full_path):
+            if path_exists(full_path):
                 result.append({
                     "url":            url_path,
                     "object_name":    f"🛰️ {object_name}" if object_name else "Unknown Object",
@@ -237,9 +240,9 @@ class HomeApp(DbPageMixin):
                 full_path = jpeg_path
             else:
                 full_path = os.path.join(session_dir, os.path.basename(jpeg_path)) if session_dir else jpeg_path
-            if not os.path.exists(full_path) and location:
+            if not path_exists(full_path) and location:
                 full_path = os.path.join(location, jpeg_path)
-            if not os.path.exists(full_path):
+            if not path_exists(full_path):
                 print(f"[home] error full path: {full_path}")
                 continue
 
@@ -414,7 +417,7 @@ class HomeApp(DbPageMixin):
         # Normalize the path
         if directory:
             folder_path = os.path.normpath(directory)
-        if folder_path and os.path.exists(folder_path):
+        if folder_path and path_exists(folder_path):
             open_folder_on_pc(folder_path)
         else:
             print("Folder does not exist!")

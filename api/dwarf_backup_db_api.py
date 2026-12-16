@@ -3548,7 +3548,7 @@ def find_matching_darks(conn, dwarf_id, exp_s, gain, binning, min_temp, max_temp
             JOIN BackupDrive bd ON dl.backup_drive_id = bd.id
             WHERE bd.dwarf_id = ? AND dl.location IS NOT NULL
         """, (dwarf_id,))
-        libs = [r[0] for r in cursor.fetchall()]
+        libs = [r[0] for r in cursor.fetchall() if not network_drive_offline(r[0])]
     except Exception as e:
         print(f"[DB ERROR] find_matching_darks: {e}")
         return empty
@@ -4315,25 +4315,23 @@ async def generate_siril_megastack_json_manual(conn, rows):
             dwarf_names_seen.append(dwarf_name)
 
         # Resolve the physical folder path
-        # ManualSessionDrive.manualsession_dir is the sub-folder under location
-        if manualsession_dir and location:
-            full_dir = os.path.join(location, manualsession_dir)
-        elif session_dir and location:
+        # (ManualSessionDrive.manualsession_dir is the parent of all the sessions)
+        if session_dir:
             full_dir = os.path.join(location, session_dir)
-        elif session_dir:
-            full_dir = session_dir
+        elif manualsession_dir:
+            full_dir = os.path.join(location, manualsession_dir)
         else:
             full_dir = ""
 
-        # Resolve the stacked FITS path
-        if stacked_fits and os.path.isfile(stacked_fits):
+        # Resolve the stacked FITS path (a disconnected network drive isn't waited for)
+        if stacked_fits and not network_drive_offline(stacked_fits) and os.path.isfile(stacked_fits):
             fits_path = stacked_fits
         elif stacked_fits and full_dir:
             fits_path = os.path.join(full_dir, os.path.basename(stacked_fits))
         else:
             fits_path = None
 
-        path_accessible = bool(fits_path and os.path.isfile(fits_path))
+        path_accessible = bool(fits_path and not network_drive_offline(fits_path) and os.path.isfile(fits_path))
         if not path_accessible:
             unreachable_sessions.append({
                 "session_name": session_name,
@@ -4350,8 +4348,8 @@ async def generate_siril_megastack_json_manual(conn, rows):
             "gain":            0,   # not stored for manual sessions
             "binning":         1,
             "shots_stacked":   0,
-            "min_temp":        int(min_temp) if min_temp is not None else None,
-            "max_temp":        int(max_temp) if max_temp is not None else None,
+            "min_temp":        int(float(min_temp)) if min_temp not in (None, "") else None,
+            "max_temp":        int(float(max_temp)) if max_temp not in (None, "") else None,
             "ra":              _coordinate(ra, is_ra=True),
             "dec":             _coordinate(dec),
             "pre_stacked":     True,   # always — these are fully processed outputs

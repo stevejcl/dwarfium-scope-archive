@@ -14,10 +14,17 @@
 ### Fixed
 - Explore: the selected object's view is restored after rescoring, including for "[ALL]" entries.
 - Explore: selecting "[ALL SESSIONS]" or opening a session no longer freezes for about 20 seconds ("Connection lost") when its network drive is disconnected; the session's details are shown with a message.
+- Manual sessions (Explore, edit, Prepare for Siril): no more freeze either when the network drive is disconnected; a session can't be deleted while its drive is disconnected.
 - Explore: opening a session with photometry results no longer freezes on disconnected network drives (O-C diagram).
 - All pages: after a brief disconnection, the page keeps working instead of losing its database access ("'NoneType' object..." error).
+- Backup Configuration: analysing or checking a disconnected drive now says its folder can't be reached, instead of "not enough values to unpack" or every session in error.
+- Report: the sizes of a disconnected drive are no longer scanned session by session; a message says the drive can't be reached.
+- Home, Transfer, Mosaic, Dark Library, Import Session, Dwarf and Analyze All: no more freeze when a network drive is disconnected; a transfer from or to it doesn't start, with a message.
+- Quality score: a session whose drive is disconnected keeps its score when scored again, instead of getting a lower one.
+- Command line: the analysis no longer fails once finished.
 - Prepare for Siril: no more freeze or disconnection with many sessions (900+): the list is shown page by page with small images, and the file is generated in the background, about 5 times faster.
 - Prepare for Siril: sessions whose coordinates are written as text ("0h42m46s") no longer make it fail.
+- Prepare for Siril: manual sessions without a temperature no longer make it fail, and their FITS file is looked for in the session's own folder (some were reported as unreachable).
 - Siril script: choosing an archive no longer stops on sessions with an incomplete shotsInfo.json ("KeyError: 'ir'").
 
 ## [V3.4.8] - 2026-12-08

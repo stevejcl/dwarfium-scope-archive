@@ -17,6 +17,7 @@ import time
 import urllib.parse
 from glob import glob
 from nicegui import app, run, ui, background_tasks
+from api.drive_access import path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, close_db, connect_db
 from components.session_notes import session_notes_widget
 from api import sky_map_hidden
@@ -1678,7 +1679,7 @@ class ExploreApp(DbPageMixin):
             folder_path = os.path.normpath(directory)
         else:
             folder_path = os.path.normpath(self.selected_path)
-        if folder_path and os.path.exists(folder_path):
+        if folder_path and path_exists(folder_path):
             open_folder_on_pc(folder_path)
         else:
             print("Folder does not exist!")
@@ -1691,7 +1692,7 @@ class ExploreApp(DbPageMixin):
 
         folder_path = os.path.normpath(folder_path)
 
-        if not os.path.exists(folder_path):
+        if not path_exists(folder_path):
             ui.notify(t("folder_not_exist", path=folder_path), color="negative")
             return
 
@@ -1736,7 +1737,7 @@ class ExploreApp(DbPageMixin):
 
         folder_path = os.path.normpath(folder_path)
 
-        if not os.path.exists(folder_path):
+        if not path_exists(folder_path):
             ui.notify(t("folder_not_exist", path=folder_path), color="negative")
             return
 
@@ -1781,11 +1782,11 @@ class ExploreApp(DbPageMixin):
 
         dwarf_folder_path = os.path.normpath(dwarf_folder_path)
 
-        if not os.path.exists(dwarf_folder_path):
+        if not path_exists(dwarf_folder_path):
             ui.notify(t("folder_not_exist", path=dwarf_folder_path), color="negative")
             return
 
-        if not self.path_result_on_backupDrive or not os.path.exists(self.path_result_on_backupDrive):
+        if not self.path_result_on_backupDrive or not path_exists(self.path_result_on_backupDrive):
             ui.notify(t("folder_not_exist", path=self.path_result_on_backupDrive), color="negative")
             return
 
@@ -2643,14 +2644,14 @@ class ExploreApp(DbPageMixin):
         with self.icon_row:
             if not self.open_folder_icon:
                 self.open_folder_icon = ActionIcon(t("open_folder_icon"), "folder_open", lambda: self.open_folder())
-            elif self.selected_path and os.path.isdir(self.selected_path):
+            elif self.selected_path and path_isdir(self.selected_path):
                 self.open_folder_icon.enable()
             else:
                 self.open_folder_icon.disable()
 
             if not self.fullscreen_icon:
                 self.fullscreen_icon = ActionIcon(t("show_fullscreen_img"), "fullscreen", self.image_dialog.open)
-            elif self.selected_path and os.path.isdir(self.selected_path):
+            elif self.selected_path and path_isdir(self.selected_path):
                 self.fullscreen_icon.visible = True
                 self.fullscreen_icon.enable()
             else:
@@ -2751,7 +2752,7 @@ class ExploreApp(DbPageMixin):
 
             if not self.delete_session_icon:
                 self.delete_session_icon = ActionIcon(t("delete_session"), "delete", lambda: self.delete_directory(), danger=True).classes('ml-4')
-            elif self.mode == "backup" and self.selected_path and os.path.isdir(self.selected_path):
+            elif self.mode == "backup" and self.selected_path and path_isdir(self.selected_path):
                 self.delete_session_icon.visible = True
                 self.delete_session_icon.enable()
             else:
@@ -2790,7 +2791,7 @@ class ExploreApp(DbPageMixin):
 
             if not self.action_fits_files_icon:
                 self.action_fits_files_icon = ActionIcon("", "cleaning_services", lambda: self.cleanup_fits())
-            elif self.mode != "backup" and self.only_on_backup.value and self.selected_path and os.path.isdir(self.selected_path):
+            elif self.mode != "backup" and self.only_on_backup.value and self.selected_path and path_isdir(self.selected_path):
                 print(f"nb fits files: {self.nb_fits_files}")
                 print(f"nb_failed fits files: {self.nb_failed_fits_files}")
                 if (self.nb_fits_files and self.nb_fits_files > 0) or (self.nb_failed_fits_files and self.nb_failed_fits_files > 0):
@@ -3891,7 +3892,7 @@ class ExploreApp(DbPageMixin):
         self.ensure_conn()
         rows, paths = [], []
         for row in self.all_files_rows:
-            full_path = get_Backup_fullpath(self.conn, row[6], "", row[1], dwarf_id)
+            full_path = get_Backup_fullpath(self.conn, row[6], "", row[1], dwarf_id, skip_offline=True)
             rows.append(row)
             paths.append(full_path or "")
         await dwarf_megastack.open_picker(self.conn, dwarf_id, rows, paths)
@@ -3905,7 +3906,7 @@ class ExploreApp(DbPageMixin):
             return
         path = self.selected_path
         session_dir = os.path.basename(os.path.normpath(path)) if path else ""
-        if not path or not os.path.isdir(path) or is_Restacked(session_dir) or not frame_review.has_frames(path):
+        if not path or not path_isdir(path) or is_Restacked(session_dir) or not frame_review.has_frames(path):
             icon.visible = False
             return
         self.frame_review_needs_usb = self.mode != "backup" and is_path_local_dwarf_dir(path)
@@ -3942,7 +3943,7 @@ class ExploreApp(DbPageMixin):
         """The selected wide session's foreground fixed from its raw subs
         (components/foreground_repair.py)."""
         path = self.selected_path
-        if not path or not os.path.isdir(path):
+        if not path or not path_isdir(path):
             ui.notify(t("folder_not_exist", path=path), color="negative")
             return
         foreground_repair.open_repair_dialog(path, on_fixed=lambda res: self._show_fixed_tab(path, select=True))
@@ -4285,7 +4286,7 @@ class ExploreApp(DbPageMixin):
             ui.notify(t("frames_usb_hint"), type="warning", multi_line=True, timeout=10000)
             return
         path = self.selected_path
-        if not path or not os.path.isdir(path):
+        if not path or not path_isdir(path):
             ui.notify(t("folder_not_exist", path=path), color="negative")
             return
         on_dwarf = self.mode != "backup"
@@ -4340,7 +4341,7 @@ class ExploreApp(DbPageMixin):
                     # Restore: pass the full backup path of the session directory
                     file_path = row[1]
                     backup_path = row[6]
-                    full_path = get_Backup_fullpath(self.conn, backup_path, "", file_path, dwarf_id)
+                    full_path = get_Backup_fullpath(self.conn, backup_path, "", file_path, dwarf_id, skip_offline=True)
                     session_path = os.path.dirname(full_path)
                     if session_path and session_path not in session_names:
                         session_names.append(session_path)

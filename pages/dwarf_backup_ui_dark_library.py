@@ -4,6 +4,7 @@ import os
 
 from nicegui import app, run, ui
 
+from api.drive_access import network_drive_offline, path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import (
@@ -296,9 +297,9 @@ class DarkLibraryApp(DbPageMixin):
         # CALI_FRAME — fall back to any existing location value, then no hint.
         _, bd_location = self._get_selected_backup()
         start_dir = None
-        if bd_location and os.path.exists(bd_location):
+        if bd_location and path_exists(bd_location):
             start_dir = bd_location
-        elif self.location_input.value and os.path.exists(self.location_input.value):
+        elif self.location_input.value and path_exists(self.location_input.value):
             start_dir = self.location_input.value
 
         if start_dir:
@@ -402,7 +403,7 @@ class DarkLibraryApp(DbPageMixin):
         if not location or not self.library_id:
             ui.notify(t("set_cali_first"), type="warning")
             return
-        if not os.path.isdir(location):
+        if not path_isdir(location):
             ui.notify(t("folder_not_found", path=location), type="negative")
             return
 
@@ -437,6 +438,12 @@ class DarkLibraryApp(DbPageMixin):
         if not libraries:
             ui.notify(t("missing_darks_no_library"), type="warning")
             return
+        offline = [lib for lib in libraries if network_drive_offline(lib)]
+        if offline:     # its darks would be reported as missing
+            ui.notify(t("backup_folder_unreachable", path=", ".join(offline)), type="warning", timeout=8000)
+            libraries = [lib for lib in libraries if lib not in offline]
+            if not libraries:
+                return
         rows = get_dwarf_sessions_for_darks(self.conn, dwarf_id)
 
         self.missing_card.visible = True

@@ -572,6 +572,7 @@ TRANSLATIONS: dict[str, str] = {
     "fits_files_in_folder":         "FITS file(s) in session folder",
     "no_fits_on_disk":              "No sub-exposure fits files were found on the disk",
     "folder_not_exist":             "Folder does not exist:\n{path}",
+    "backup_folder_unreachable":    "Folder not reachable (drive disconnected?): {path}",
     "folder_deleted":               "Folder deleted:\n{path}",
     "error_deleting_folder":        "Error deleting folder:\n{e}",
     "fits_cleanup_confirm_title":   "Confirm FITS Cleanup on Dwarf",
