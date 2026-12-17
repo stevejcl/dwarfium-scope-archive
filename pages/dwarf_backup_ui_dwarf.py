@@ -312,7 +312,7 @@ class ConfigApp(DbPageMixin):
             # The answering one of the FTP IP and the session IP
             ip = await run.io_bound(pick_ftp_ip, self.dwarf_id, configured)
             status_text = await run.io_bound(check_ftp_connection, ip)
-            if "✅" in status_text:
+            if status_text and "✅" in status_text:
                 self.ftp_ip = ip
                 if ip != configured:
                     status_text = f"{status_text}\n({t('session_ip')} {ip})"
