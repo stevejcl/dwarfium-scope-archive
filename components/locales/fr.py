@@ -340,6 +340,7 @@ TRANSLATIONS: dict[str, str] = {
     "mtp_session_unreachable":      "Session inaccessible sur le Dwarf : vérifiez qu'il est connecté en mode MTP.",
     "mtp_stay_on_page":             "⚠️ Copie en cours : restez sur cette page jusqu'à la fin, sinon sa progression et son résultat ne s'affichent plus.",
     "mtp_dest_folder":              "Un autre dossier",
+    "mtp_store_in_folder":          "Ranger dans {folder}",
     "mtp_drive_other_dwarf":        "{drive} est le disque de sauvegarde de {dwarf}, pas de ce Dwarf.",
     "mtp_session_registered":       "La session est enregistrée sur {drive}.",
     "mtp_session_not_registered":   "Mais l'analyse n'a pas enregistré la session sur {drive} : lancez une analyse depuis la configuration des sauvegardes.",

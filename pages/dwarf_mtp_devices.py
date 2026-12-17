@@ -16,9 +16,9 @@ from api.dwarf_backup_mtp_handler import MTPManager, MTPCopyError
 from components.menu import menu
 from components.folder_picker import desktop_only
 
-def register_session(dwarf_id, drive_id, location, astronomy_dir, session):
+def register_session(dwarf_id, drive_id, location, astronomy_dir, session, folder=""):
     """Blocking: the analysis made after a transfer, for a session copied to a
-    backup drive. False when it isn't registered on that drive."""
+    backup drive (into its folder subfolder, if any). False when it isn't registered on that drive."""
     conn = connect_db(DB_NAME)
     if not conn:
         return False
@@ -27,7 +27,7 @@ def register_session(dwarf_id, drive_id, location, astronomy_dir, session):
         if not local_main_dir:
             return False
         local_dir = get_local_dwarf_dir(conn, dwarf_id)
-        backup_dir = os.path.join(location, astronomy_dir or "")
+        backup_dir = os.path.join(location, astronomy_dir or "", folder)
         sync_dwarf_sessions(dwarf_id, backup_dir, local_main_dir, session)
         kind = next((k for k in ("RESTACKED", "STARTRAILS") if session.startswith(k)), "")
         scan_backup_folder(DB_NAME, local_dir, None, dwarf_id, None, os.path.join(local_dir, kind, session))
@@ -56,8 +56,9 @@ class TransferApp(DbPageMixin):
         self.copying = False
         self.drives = {}             # id: (name, location, astronomy_dir, dwarf_id, dwarf name)
         self.drive_select = None
-        self.copy_drive = None       # (id, drive) of the copy, None for a folder
+        self.copy_drive = None       # (id, drive, folder) of the copy, None for a folder
         self.connected_dwarfs = {}   # id: name
+        self.folder_boxes = []       # (session select, "store in RESTACKED" checkbox)
         self.mtp = MTPManager()
         self.dwarf_select = []
         self.build_ui()
@@ -128,9 +129,12 @@ class TransferApp(DbPageMixin):
                     subdirs = self.mtp.list_subdirectories(device[2])
                     if subdirs:
                         ui.label(t("select_directory"))
-                        selected_subdir = ui.select(label=t("please_select"), options=subdirs, on_change=lambda: self.resize_input()).props('stack-label').props('outlined').classes('w-40').classes("min-w-[300px] w-auto overflow-x-auto whitespace-nowrap")
+                        selected_subdir = ui.select(label=t("please_select"), options=subdirs, on_change=self.on_session_change).props('stack-label').props('outlined').classes('w-40').classes("min-w-[300px] w-auto overflow-x-auto whitespace-nowrap")
+                        folder_box = ui.checkbox()
+                        folder_box.set_visibility(False)
+                        self.folder_boxes.append((selected_subdir, folder_box))
                         progress_label = ui.label(t("idle"))
-                        ui.button(f"Copy from {device[1]}", on_click=lambda d=device[2], sd = selected_subdir, pb=progress_bar, pl=progress_label: self.start_copy(d, sd.value, pb, pl))
+                        ui.button(f"Copy from {device[1]}", on_click=lambda d=device[2], sd = selected_subdir, pb=progress_bar, pl=progress_label, fb=folder_box: self.start_copy(d, sd.value, pb, pl, fb.visible and fb.value))
                     else:
                         ui.label(t("no_subfolders"))
 
@@ -149,12 +153,28 @@ class TransferApp(DbPageMixin):
         default = next((drive_id for drive_id in self.drives if drive_id not in offline), 0)
         self.drive_select.set_options(self._drive_options(offline), value=self.drive_select.value or default)
 
-    def on_drive_change(self):
+    async def on_drive_change(self):
         """A backup drive: its folder is the destination."""
         drive = self.drives.get(self.drive_select.value)
         self.destination_input.value = os.path.join(drive[1], drive[2] or "") if drive else "./MTP_Downloads"
         self.destination_input.set_enabled(not drive)
         self.folder_button.set_enabled(not drive)
+        await self.update_folder_boxes()
+
+    async def on_session_change(self):
+        await self.update_folder_boxes()
+        await self.resize_input()
+
+    async def update_folder_boxes(self):
+        """A session of RESTACKED or STARTRAILS can be stored in the same folder
+        of the backup drive: the default when the drive has it."""
+        drive = self.drives.get(self.drive_select.value) if self.drive_select else None
+        for select, box in self.folder_boxes:
+            folder = os.path.dirname(select.value or "")
+            if drive and folder:
+                box.set_text(t("mtp_store_in_folder", folder=folder))
+                box.value = bool(await run.io_bound(path_isdir, os.path.join(drive[1], drive[2] or "", folder)))
+            box.set_visibility(bool(drive and folder))
 
     async def resize_input(self):
         try:
@@ -188,7 +208,7 @@ class TransferApp(DbPageMixin):
             self.destination_input.value = folder
 
 
-    async def start_copy(self, device_id, subdir_name, progress_bar, progress_label):
+    async def start_copy(self, device_id, subdir_name, progress_bar, progress_label, in_folder=False):
 
         self.destination_dir = self.destination_input.value
         if not self.destination_dir:
@@ -210,10 +230,13 @@ class TransferApp(DbPageMixin):
         if unreachable:
             self._notify(t("backup_folder_unreachable", path=drive[1] if drive else self.destination_dir), failed=True)
             return
-        self.copy_drive = (self.drive_select.value, drive) if drive else None
+        folder = os.path.dirname(subdir_name) if drive and in_folder else ""
+        self.copy_drive = (self.drive_select.value, drive, folder) if drive else None
+        self.destination_dir = os.path.join(self.destination_dir, folder) if folder else self.destination_dir
 
         # Check if destination path exists
-        destination_path = os.path.join(self.destination_dir, subdir_name)
+        # "RESTACKED\\name": the session itself goes to the destination, as in Transfer
+        destination_path = os.path.join(self.destination_dir, os.path.basename(subdir_name))
         if os.path.exists(destination_path):
             await self.confirm_overwrite(destination_path, device_id, subdir_name, progress_bar, progress_label)
         else:
@@ -268,9 +291,10 @@ class TransferApp(DbPageMixin):
             total = task.result()
             registered = None
             # Not a session (darks...): nothing to analyse
-            if copy_drive and os.path.isfile(win_long_path(os.path.join(destination, subdir_name, "shotsInfo.json"))):
+            session = os.path.basename(subdir_name)
+            if copy_drive and os.path.isfile(win_long_path(os.path.join(destination, session, "shotsInfo.json"))):
                 self.notification_label.set_text(t("analysing_backup_drive"))
-                registered = await self._register(subdir_name, *copy_drive)
+                registered = await self._register(session, *copy_drive)
         except Exception as e:
             print(f"❌ {e}")
             reason = self._failure_reason(e)
@@ -295,10 +319,10 @@ class TransferApp(DbPageMixin):
                            drive=copy_drive[1][0])
         self._notify(msg, failed=registered is False)
 
-    async def _register(self, session, drive_id, drive):
+    async def _register(self, session, drive_id, drive, folder):
         _, location, astronomy_dir, dwarf_id, _ = drive
         try:
-            return await run.io_bound(register_session, dwarf_id, drive_id, location, astronomy_dir, session)
+            return await run.io_bound(register_session, dwarf_id, drive_id, location, astronomy_dir, session, folder)
         except Exception as e:
             print(f"❌ Analysis after the MTP copy: {e}")
             return False

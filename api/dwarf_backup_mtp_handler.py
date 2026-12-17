@@ -13,6 +13,8 @@ from api.dwarf_backup_fct import win_long_path
 MTP_NAMESPACE_ID = 17
 # CopyHere: no progress window, yes to all, no confirmation, no error window
 COPY_SILENT = 4 | 16 | 512 | 1024
+# Folders of the Astronomy folder that hold sessions themselves
+SESSION_FOLDERS = ("RESTACKED", "STARTRAILS")
 STALLED_AFTER = 60   # seconds without receiving anything
 
 class MTPCopyError(Exception):
@@ -95,10 +97,22 @@ class MTPManager:
                     astronomy_folder = device.GetFolder.ParseName("MTP\\sdcard\\DWARF_II\\Astronomy")
                     if not astronomy_folder:
                         return []
-                    return [item.Name for item in astronomy_folder.GetFolder.Items() if item.IsFolder]
+                    return self._list_sessions(astronomy_folder)
+            return []
 
         elif platform.system() in ["Linux", "Darwin"]:
             return []
+
+    @staticmethod
+    def _list_sessions(astronomy_folder):
+        """The folders, those of RESTACKED and STARTRAILS as "RESTACKED\\name"."""
+        sessions, nested = [], []
+        for item in astronomy_folder.GetFolder.Items():
+            if item.IsFolder and item.Name in SESSION_FOLDERS:
+                nested += [f"{item.Name}\\{sub.Name}" for sub in item.GetFolder.Items() if sub.IsFolder]
+            elif item.IsFolder:
+                sessions.append(item.Name)
+        return sessions + nested
 
     @staticmethod
     def _find_session(shell, device_id, subdir_name):
@@ -126,7 +140,8 @@ class MTPManager:
         return files
 
     def copy_session(self, device_id, subdir_name, destination, on_progress=None, should_stop=None):
-        """Copies a session of the device into destination/subdir_name. Raises
+        """Copies a session of the device (as listed by list_subdirectories)
+        into its own folder, directly in destination. Raises
         MTPCopyError when a file doesn't arrive complete. Returns the number
         of files. Blocking: to be run in a worker thread, which needs its own
         Windows objects (those of the page belong to its thread)."""
@@ -152,7 +167,7 @@ class MTPManager:
             raise MTPCopyError("device")
         files = self._list_files(session)
         total = len(files)
-        target = os.path.join(os.path.abspath(destination), subdir_name)
+        target = os.path.join(os.path.abspath(destination), os.path.basename(subdir_name))
 
         # A FITS file of the same size was copied before: not copied again
         todo = []

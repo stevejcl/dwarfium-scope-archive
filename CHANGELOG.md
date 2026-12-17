@@ -5,6 +5,7 @@
 ### Added
 - Explore: show the star size (FWHM) and roundness measured on the stacked image, next to the quality score.
 - MTP Device: the Dwarf's backup drives are offered as destination (disconnected ones are marked); the copied session is then analysed, as after a transfer. A message asks to stay on the page during the copy.
+- MTP Device: the sessions of the RESTACKED and STARTRAILS folders are listed and copied one by one, to the root of the backup drive or to its folder of the same name (created if needed).
 - Siril script: the "Build failed" message now shows the failed command or step, its error and the log location.
 
 ### Changed
