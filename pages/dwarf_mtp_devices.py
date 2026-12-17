@@ -8,7 +8,7 @@ import os
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import device_exists_in_db, get_mtp_devices, add_mtp_device_to_db, get_dwarf_mtp_drive, get_backupDrive_list_dwarfId
-from api.dwarf_backup_fct import create_local_dwarf_dir, get_local_dwarf_dir, scan_backup_folder, sync_dwarf_sessions, win_long_path
+from api.dwarf_backup_fct import create_local_dwarf_dir, get_local_dwarf_dir, safe_print, scan_backup_folder, sync_dwarf_sessions, win_long_path
 from api.drive_access import network_drive_offline, path_isdir
 
 from api.dwarf_backup_mtp_handler import MTPManager, MTPCopyError
@@ -296,7 +296,7 @@ class TransferApp(DbPageMixin):
                 self.notification_label.set_text(t("analysing_backup_drive"))
                 registered = await self._register(session, *copy_drive)
         except Exception as e:
-            print(f"❌ {e}")
+            safe_print(f"❌ {e}")
             reason = self._failure_reason(e)
             self.notification_label.set_text(t("status_idle"))
             progress_label.set_text(f"❌ {reason}")
@@ -324,7 +324,7 @@ class TransferApp(DbPageMixin):
         try:
             return await run.io_bound(register_session, dwarf_id, drive_id, location, astronomy_dir, session, folder)
         except Exception as e:
-            print(f"❌ Analysis after the MTP copy: {e}")
+            safe_print(f"❌ Analysis after the MTP copy: {e}")
             return False
 
     def _failure_reason(self, e):
