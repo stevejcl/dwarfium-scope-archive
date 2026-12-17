@@ -4,6 +4,7 @@
 
 ### Added
 - Explore: show the star size (FWHM) and roundness measured on the stacked image, next to the quality score.
+- MTP Device: the Dwarf's backup drives are offered as destination (disconnected ones are marked); the copied session is then analysed, as after a transfer.
 - Siril script: the "Build failed" message now shows the failed command or step, its error and the log location.
 
 ### Changed
