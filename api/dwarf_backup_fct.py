@@ -116,16 +116,32 @@ def compute_md5(filepath, chunk_size=1024 * 64):  # 64 KB default
     return hash_md5.hexdigest()
 
 def files_are_different(src, dst, check_md5=False):
+    """check_md5: the content is compared even when size and date are the same.
+
+    The date alone doesn't make a file different: USB drives (FAT/exFAT) show
+    it one hour off across the summer time change, and a file received by FTP
+    has the date of its download."""
+    name = os.path.basename(str(src))
     if not os.path.exists(dst):
-        safe_print("files_are_different 1")
+        safe_print(f"{name}: not there yet")
         return True
     if os.path.getsize(src) != os.path.getsize(dst):
-        safe_print("files_are_different 2")
+        safe_print(f"{name}: different size")
         return True
-    if int(os.path.getmtime(src)) != int(os.path.getmtime(dst)):
-        safe_print("files_are_different 3")
+    src_stat = os.stat(src)
+    shift = abs(src_stat.st_mtime - os.path.getmtime(dst))
+    # FAT dates are rounded to 2 seconds
+    same_date = shift <= 2 or abs(shift - 3600) <= 2
+    if same_date and not check_md5:
+        return False
+    if compute_md5(src) != compute_md5(dst):
+        safe_print(f"{name}: different content")
         return True
-    if check_md5 and compute_md5(src) != compute_md5(dst): return True
+    if not same_date:
+        try:
+            os.utime(dst, ns=(src_stat.st_atime_ns, src_stat.st_mtime_ns))   # not compared again next time
+        except OSError:
+            pass
     return False
 
 def get_directory_size(directory_path: str) -> int:
