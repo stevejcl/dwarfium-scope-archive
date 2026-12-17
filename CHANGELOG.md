@@ -28,6 +28,7 @@
 - Mosaic Merge: no longer stops at once ("merge aborted") when the work folder's paths exceed 260 characters.
 - Mosaic Merge / Repair: no longer stops after "Accept" when the page is slow to answer (large images): the end of the process was skipped without any message.
 - Repair of a failed session: the free space is checked before the new session's images are removed from the Dwarf.
+- MTP Device: the files are now really copied, subfolders included; the page said "Copied" but nothing was. The free space is checked first, each file is checked once received, and a failure is shown with its reason.
 - Quality score: a session whose drive is disconnected keeps its score when scored again, instead of getting a lower one.
 - Command line: the analysis no longer fails once finished.
 - Prepare for Siril: no more freeze or disconnection with many sessions (900+): the list is shown page by page with small images, and the file is generated in the background, about 5 times faster.

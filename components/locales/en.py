@@ -332,6 +332,10 @@ TRANSLATIONS: dict[str, str] = {
     "mtp_connected":                "✅ MTP Connected",
     "mtp_not_connected":            "❌ MTP not Connected",
     "saved_mtp":                    "Saved MTP Devices:",
+    "mtp_copy_failed":              "Copy from the Dwarf incomplete: {copied}/{total} files. {reason}",
+    "mtp_copy_done":                "{total} files copied and checked.",
+    "mtp_file_not_received":        "{file} was not received completely: is the Dwarf still connected?",
+    "mtp_session_unreachable":      "The session can't be reached on the Dwarf: check that it is connected in MTP mode.",
 
     # ── Backup Drive configuration ────────────────────────────────────────────────
     "backup_drive":                 "Backup Drive",

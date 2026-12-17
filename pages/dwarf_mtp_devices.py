@@ -2,13 +2,14 @@ from components.i18n import t
 import webview
 from nicegui import ui, run, app, Client
 
+import asyncio
 import os
 
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import device_exists_in_db, get_mtp_devices, add_mtp_device_to_db, get_dwarf_mtp_drive
 
-from api.dwarf_backup_mtp_handler import MTPManager 
+from api.dwarf_backup_mtp_handler import MTPManager, MTPCopyError
 
 from components.menu import menu
 from components.folder_picker import desktop_only
@@ -29,6 +30,7 @@ class TransferApp(DbPageMixin):
         self.destination_dir = "./MTP_Downloads"
         self.destination_input = {}
         self.notification_label = {}
+        self.copying = False
         self.mtp = MTPManager()
         self.dwarf_select = []
         self.build_ui()
@@ -166,44 +168,68 @@ class TransferApp(DbPageMixin):
             progress_label.set_text(t("transfer_canceled"))
 
     async def execute_backup(self, device_id, subdir_name, progress_bar, progress_label):
+        if self.copying:
+            return
+        self.copying = True
+        state = [0, 0]   # copied, total: written by the copy's thread
 
-        self.notification_label.set_text(t("status_checking"))
+        def show_progress():
+            copied, total = state
+            if total:
+                self.notification_label.set_text(t("status_copying"))
+                progress_bar.value = round(copied / total * 100)
+                progress_label.set_text(t("copied_files", copied=copied, total=total))
 
-        list_files = await self.mtp.get_files_from_mtp(
-            device_id,
-            subdir_name,
-            progress_label
-        )
-        total_files = 0
-        if list_files:
-            total_files = len(list_files)
+        def on_progress(copied, total):
+            state[:] = copied, total
 
-        if total_files == 0:
+        try:
+            progress_bar.value = 0
+            self.notification_label.set_text(t("status_checking"))
+            task = asyncio.ensure_future(run.io_bound(
+                self.mtp.copy_session, device_id, subdir_name, self.destination_dir,
+                on_progress, lambda: app.is_stopping))
+            while not task.done():
+                await asyncio.wait([task], timeout=0.5)
+                show_progress()
+            total = task.result()
+        except Exception as e:
+            print(f"❌ {e}")
+            reason = self._failure_reason(e)
+            self.notification_label.set_text(t("status_idle"))
+            progress_label.set_text(f"❌ {reason}")
+            if getattr(e, "total", 0):
+                reason = t("mtp_copy_failed", copied=e.copied, total=e.total, reason=reason)
+            self._notify(reason, failed=True)
+            return
+        finally:
+            self.copying = False
+
+        if not total:
             progress_label.set_text(t("no_files_to_copy"))
             self.notification_label.set_text(t("status_idle"))
             return
-
-        self.notification_label.set_text(t("status_starting"))
-        destination_path = os.path.join(self.destination_dir, subdir_name)
-
-        dest_folder = await self.mtp.get_folder_from_mtp(destination_path)
-        ui.notify(f"Starting the copy to {os.path.abspath(destination_path)}")
-
-        # Find the specific file 
-        await run.io_bound(self.copy_files_with_progress, list_files, dest_folder, total_files, progress_bar, progress_label)
-        return
-
-    def copy_files_with_progress(self, list_files, dest_folder, total_files, progress_bar, progress_label):
-        self.notification_label.set_text(t("status_copying"))
-        for i, item in enumerate(list_files):
-            print(f"Copying: {item.Name}")
-            self.mtp.copy_file_from_mtp(item.Name, dest_folder)
-            progress = round((i + 1) / total_files * 100)
-            self.update_progress(progress_bar, progress_label, progress, i + 1, total_files)
-
         self.notification_label.set_text(t("status_end"))
+        self._notify(t("mtp_copy_done", total=total))
 
-    # Function to update the UI from the main thread
-    def update_progress(self, progress_bar, progress_label, progress, copied, total):
-        progress_bar.value = progress
-        progress_label.set_text(t("copied_files", copied=copied, total=total))
+    def _failure_reason(self, e):
+        if not isinstance(e, MTPCopyError):
+            return str(e)
+        if e.reason == "space":
+            return t("disk_space_short", needed=f"{e.needed / 1024 ** 3:.2f}",
+                     free=f"{e.free / 1024 ** 3:.2f}", path=self.destination_dir)
+        if e.reason == "disk_full":
+            return t("disk_full", file=e.file)
+        if e.reason == "file":
+            return t("mtp_file_not_received", file=e.file)
+        return t("mtp_unavailable") if e.reason == "unavailable" else t("mtp_session_unreachable")
+
+    def _notify(self, msg, failed=False):
+        """The result stays until it is closed: a copy is long, nobody may be
+        looking when it ends."""
+        try:
+            with self.client:
+                ui.notify(msg, type="negative" if failed else "positive", timeout=0, close_button=True,
+                          multi_line=True, classes="[overflow-wrap:anywhere]")
+        except Exception:
+            pass   # the page is gone
