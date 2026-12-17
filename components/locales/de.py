@@ -335,6 +335,16 @@ TRANSLATIONS: dict[str, str] = {
     "mtp_connected":                "✅ MTP Connected",  # TODO
     "mtp_not_connected":            "❌ MTP not Connected",  # TODO
     "saved_mtp":                    "Saved MTP Devices:",  # TODO
+    "mtp_copy_failed":              "Copy from the Dwarf incomplete: {copied}/{total} files. {reason}",  # TODO
+    "mtp_copy_done":                "{total} files copied and checked.",  # TODO
+    "mtp_file_not_received":        "{file} was not received completely: is the Dwarf still connected?",  # TODO
+    "mtp_session_unreachable":      "The session can't be reached on the Dwarf: check that it is connected in MTP mode.",  # TODO
+    "mtp_stay_on_page":             "⚠️ Copy in progress: stay on this page until it ends, otherwise its progress and result are no longer shown.",  # TODO
+    "mtp_dest_folder":              "Another folder",  # TODO
+    "mtp_store_in_folder":          "Store in {folder}",  # TODO
+    "mtp_drive_other_dwarf":        "{drive} is the backup drive of {dwarf}, not of this Dwarf.",  # TODO
+    "mtp_session_registered":       "The session is registered on {drive}.",  # TODO
+    "mtp_session_not_registered":   "But the analysis did not register the session on {drive}: run an analysis from Backup Settings.",  # TODO
 
     # ── Backup Drive configuration ────────────────────────────────────────────────
     "backup_drive":                 "Backup Drive",  # TODO
@@ -457,6 +467,9 @@ TRANSLATIONS: dict[str, str] = {
     "last_transfer_interrupted":    "Last transfer interrupted — {mode} | {dwarf} → {backup} | {session} ({copied}/{total} files) at {ts}",  # TODO
     "transfer_already_running":     "A transfer is already running ({copied}/{total} files copied).",  # TODO
     "transfer_interrupted":         "⚠️ Last transfer was interrupted: {copied}/{total} files copied from {src}. You can restart the transfer to complete it.",  # TODO
+    "disk_space_short":             "Not enough free space: {needed} GB needed, {free} GB free ({path})",  # TODO
+    "sessions_partly_transferred":  "{done} of {total} session(s) transferred",  # TODO
+    "disk_full":                    "Disk full ({file})",  # TODO
     "disk_full_msg":                "❌ Disk full — transfer stopped after {verified}/{total} files.",  # TODO
     "sessions_indexed":             "✅ {copied}/{total} files — {dwarf} dwarf + {backup} backup sessions indexed",  # TODO
     "force_reset_transfer":         "⚠️ Force Reset Transfer State",  # TODO
@@ -575,6 +588,7 @@ TRANSLATIONS: dict[str, str] = {
     "fits_files_in_folder":         "FITS file(s) in session folder",  # TODO
     "no_fits_on_disk":              "No sub-exposure fits files were found on the disk",  # TODO
     "folder_not_exist":             "Folder does not exist:\n{path}",  # TODO
+    "backup_folder_unreachable":    "Folder not reachable (drive disconnected?): {path}", # TODO
     "folder_deleted":               "Folder deleted:\n{path}",  # TODO
     "error_deleting_folder":        "Error deleting folder:\n{e}",  # TODO
     "fits_cleanup_confirm_title":   "Confirm FITS Cleanup on Dwarf",  # TODO
@@ -1025,6 +1039,7 @@ TRANSLATIONS: dict[str, str] = {
     "no_sessions_error":            "No Sessions in error.",  # TODO
     "mosaic_scale":                 "Scale",  # TODO
     "mosaic_repair_back_to_dwarf":  "The mosaic has been repaired on the DWARF. Restart the device to make it appear in the album.",  # TODO
+    "mosaic_dwarf_copy_failed":     "Repaired files not all copied to the Dwarf ({copied}/{total}), the session stays in error: {error}",  # TODO
     "mosaic_copy_failed_notify":    '❌ Copy failed: {e}',  # TODO
     "mosaic_error_notify":          '❌ Error: {e}',  # TODO
     "mosaic_done_result_shown":     '✅ Done! Result image displayed below.',  # TODO
@@ -1441,6 +1456,7 @@ TRANSLATIONS: dict[str, str] = {
     "photometry_combined":        "All {count} sessions of the star, put together:",  # TODO
     "explore_no_image":           "Pick a session to see its image", # TODO
     "explore_image_missing":        "This session has no image to show", # TODO
+    "explore_drive_offline":        "Drive {drive} is disconnected: the session's files can't be read.", # TODO
     "explore_image_unreachable":    "Image not available: path not found: {path}", # TODO
     "explore_image_unreachable_dwarf": "Image not available: path not found (Dwarf not connected?): {path}", # TODO
     "explore_plan_no_coords":     "No coordinates for this object (sessions, object or catalog)", # TODO

@@ -1,7 +1,8 @@
 # components/db_page_mixin.py
 """
 Mixin for NiceGUI page classes that open a self.conn SQLite connection.
-Automatically closes the connection when the client disconnects.
+Automatically closes the connection when the page is gone for good (closed, or
+not reconnected within NiceGUI's reconnect_timeout).
 
 Usage:
     class MyApp(DbPageMixin):
@@ -14,12 +15,17 @@ from api.dwarf_backup_db import close_db, connect_db
 
 
 class DbPageMixin:
-    """Mixin that closes self.conn on client disconnect."""
+    """Mixin that closes self.conn when the client is deleted."""
 
     def register_conn_close(self):
-        """Call once after self.conn is opened in build_ui."""
+        """Call once after self.conn is opened in build_ui.
+
+        on_delete, not on_disconnect: NiceGUI calls the latter on a passing
+        disconnect too (the page busy on a slow drive), the page then back
+        with self.conn None - "'NoneType' object does not support the context
+        manager protocol" at the next click (user-reported Dec 2026)."""
         try:
-            ui.context.client.on_disconnect(self._close_conn)
+            ui.context.client.on_delete(self._close_conn)
         except Exception:
             pass  # no client context (e.g. background task)
 
@@ -34,10 +40,9 @@ class DbPageMixin:
 
     def ensure_conn(self):
         """
-        Make sure self.conn is usable. A transient client disconnect during a
-        long-running operation (e.g. mosaic stitching) can trigger on_disconnect
-        and close the connection even though the page/client reconnects right
-        after. Call this before any DB access that may run after a long await.
+        Make sure self.conn is usable: closed when the page was gone too long
+        during a long-running operation (e.g. mosaic stitching). Call this
+        before any DB access that may run after a long await.
         """
         if getattr(self, "conn", None) is None:
             self.conn = connect_db(self.database)

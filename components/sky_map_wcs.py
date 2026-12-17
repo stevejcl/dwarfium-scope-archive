@@ -13,6 +13,7 @@ from pathlib import Path
 from nicegui import ui, app
 from components.i18n import t
 from components.sky_link import open_in_sky_tab, SKYMAP_TAB, aladin_dir
+from api.drive_access import path_exists
 from api.image_preview import build_preview_url, set_base_folder
 from api.dwarf_backup_fct import get_relative_file_path
 from api import sky_map_hidden
@@ -1148,14 +1149,14 @@ def show_sky_map_wcs(conn=None, height='700px', limit=None):
                 base_folder = None
                 if image_path:
                     full_path = image_path.replace('/', os.sep).replace('\\', os.sep)
-                    if os.path.exists(full_path):
+                    if path_exists(full_path):
                         base_folder = str(os.path.dirname(location))
                         img_url     = build_preview_url(get_relative_file_path(base_folder, full_path))
                     else:
                         drive = location or ''
                         if drive:
                             full_path2 = os.path.join(drive, image_path.replace('/', os.sep))
-                            if os.path.exists(full_path2):
+                            if path_exists(full_path2):
                                 base_folder = str(os.path.dirname(full_path2))
                                 img_url     = build_preview_url(os.path.basename(full_path2))
 

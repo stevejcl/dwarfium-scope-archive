@@ -7,6 +7,7 @@ import csv
 
 from api.dwarf_backup_db import commit_db
 from api.dark_library_legacy import fits_firmware, folder_firmware
+from api.drive_access import network_drive_offline
 
 # Global list and dictionary
 DEFAULT_GROUP_NAMES = ["Unknown", "MOSAIC_Unknown", "Manual"]
@@ -3490,7 +3491,7 @@ def get_dwarf_sessions_for_darks(conn, dwarf_id):
 
 
 def find_matching_darks(conn, dwarf_id, exp_s, gain, binning, min_temp, max_temp, cam_name=None,
-                        session_date=None, session_firmware=None):
+                        session_date=None, session_firmware=None, raw_scans=None):
     """
     Search all DarkLibrary locations for the given dwarf_id.
     Matching: exact gain+binning, exposure within 2%, same camera when
@@ -3502,6 +3503,8 @@ def find_matching_darks(conn, dwarf_id, exp_s, gain, binning, min_temp, max_temp
     the FIRMWARE of its FITS - folder_firmware), else its era (3 months), then
     the closest temperature, then the date closest to session_date (the master's raws' date, else its
     file date; the DWARF_DARK folder's date); the CALI_FRAME master on a tie.
+    raw_scans: a dict kept by the caller for many sessions, so that each
+    library's DWARF_DARK is read once (0.4 s) and not for every session.
     Returns: {"status": "matched"|"partial"|"none", "files": [...],
               "count": int, "library": str|None, "temp_match": bool,
               "legacy": bool (DWARF_DARK raw frames)}
@@ -3545,7 +3548,7 @@ def find_matching_darks(conn, dwarf_id, exp_s, gain, binning, min_temp, max_temp
             JOIN BackupDrive bd ON dl.backup_drive_id = bd.id
             WHERE bd.dwarf_id = ? AND dl.location IS NOT NULL
         """, (dwarf_id,))
-        libs = [r[0] for r in cursor.fetchall()]
+        libs = [r[0] for r in cursor.fetchall() if not network_drive_offline(r[0])]
     except Exception as e:
         print(f"[DB ERROR] find_matching_darks: {e}")
         return empty
@@ -3584,8 +3587,11 @@ def find_matching_darks(conn, dwarf_id, exp_s, gain, binning, min_temp, max_temp
                                     "legacy": False, "library": lib_loc})
         raws = []
         try:
+            scans = raw_scans if raw_scans is not None else {}
+            if lib_loc not in scans:
+                scans[lib_loc] = scan_legacy_darks(lib_loc)["sets"]
             raws = [{**s, "library": str(Path(s["folder"]).parent.parent)}
-                    for s in scan_legacy_darks(lib_loc)["sets"]
+                    for s in scans[lib_loc]
                     if settings_match(s) and (not cam_name or s["cam"] == cam_name)]
         except OSError as e:
             print(f"[dark match] DWARF_DARK: {e}")
@@ -3799,6 +3805,18 @@ def _astronomy_root(session_dir):
 _NOT_LIGHTS = ("stacked", "pp_", "r_pp_", "dsl_", "failed_")
 
 
+def _coordinate(value, is_ra=False):
+    """A session's RA (hours) / DEC (degrees) as a number: some are written
+    "0h42m46s"; None when missing or unreadable."""
+    from api.dwarf_backup_fct import dms_to_degrees, hms_to_hours
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return (hms_to_hours if is_ra else dms_to_degrees)(value) or None
+
+
 async def generate_siril_session_json(conn, row, backup_location, session_full_dir=""):
     """Generate siril_session.json from a session row."""
     import os
@@ -3925,7 +3943,7 @@ async def generate_siril_session_json(conn, row, backup_location, session_full_d
             "min_temp": int(min_temp) if min_temp is not None else None,
             "max_temp": int(max_temp) if max_temp is not None else None,
             "shots_stacked": int(stacks) if stacks else 0,
-            "ra": float(ra) if ra else None, "dec": float(dec) if dec else None,
+            "ra": _coordinate(ra, is_ra=True), "dec": _coordinate(dec),
             "path_accessible": path_accessible,
         },
         # Where results computed from the session are kept (the Siril
@@ -3990,6 +4008,7 @@ async def generate_siril_megastack_json(conn, rows, backup_location, stack_mode=
 
     # Group sessions by filter
     groups = defaultdict(list)
+    raw_scans = {}   # the dark libraries' raw frames, read once (find_matching_darks)
     dwarf_names_seen = []  # preserves first-seen order, de-duplicated below
     unreachable_sessions = []  # sessions whose folder couldn't be found (e.g. drive not mounted)
     for row in rows:
@@ -4029,14 +4048,16 @@ async def generate_siril_megastack_json(conn, rows, backup_location, stack_mode=
         full_dir = ""
         if file_path:
             try:
-                full_file_path = get_Backup_fullpath(conn, row_location or backup_location, "", file_path, dwarf_id)
+                location = row_location or backup_location
+                full_file_path = (get_Backup_fullpath(conn, location, "", file_path, dwarf_id, skip_offline=True)
+                                  or os.path.join(location, file_path))   # network drive not answering
                 full_dir = os.path.dirname(full_file_path)
             except Exception as e:
                 print(f"[siril_megastack_json] get_Backup_fullpath error: {e}")
         if not full_dir:
             full_dir = session_dir or ""
 
-        path_accessible = os.path.isdir(full_dir)
+        path_accessible = not network_drive_offline(full_dir) and os.path.isdir(full_dir)
         if not path_accessible:
             unreachable_sessions.append({"session_name": os.path.basename(session_dir or ""), "session_dir": full_dir})
         print(f"[siril_megastack_json] session={os.path.basename(session_dir or '')} full_dir={full_dir} accessible={path_accessible}")
@@ -4119,6 +4140,7 @@ async def generate_siril_megastack_json(conn, rows, backup_location, stack_mode=
                 cam_name="cam_1" if "_WIDE_" in str(session_dir or "").upper() else "cam_0",
                 session_date=row[7],
                 session_firmware=folder_firmware(full_dir) if path_accessible else None,
+                raw_scans=raw_scans,
             )
 
         is_pre_stacked = (
@@ -4140,8 +4162,8 @@ async def generate_siril_megastack_json(conn, rows, backup_location, stack_mode=
             "shots_stacked":   int(stacks) if stacks else 0,
             "min_temp":        int(min_temp) if min_temp is not None else None,
             "max_temp":        int(max_temp) if max_temp is not None else None,
-            "ra":              float(ra) if ra else None,
-            "dec":             float(dec) if dec else None,
+            "ra":              _coordinate(ra, is_ra=True),
+            "dec":             _coordinate(dec),
             "pre_stacked":     is_pre_stacked,
             "is_mosaic":       is_mosaic,
             "path_accessible": path_accessible,
@@ -4196,8 +4218,8 @@ async def generate_siril_megastack_json(conn, rows, backup_location, stack_mode=
         "generated_at":    _dt.now().strftime("%Y-%m-%d %H:%M:%S"),
         "type":            "megastack",
         "object":          target,
-        "ra":              float(ra) if ra else None,
-        "dec":             float(dec) if dec else None,
+        "ra":              _coordinate(ra, is_ra=True),
+        "dec":             _coordinate(dec),
         # Kept for backward compatibility with older Siril script versions
         # that only read this single root-level field. Prefer "dwarfs"
         # (and the per-session "dwarf" field) when multiple devices are mixed.
@@ -4293,25 +4315,23 @@ async def generate_siril_megastack_json_manual(conn, rows):
             dwarf_names_seen.append(dwarf_name)
 
         # Resolve the physical folder path
-        # ManualSessionDrive.manualsession_dir is the sub-folder under location
-        if manualsession_dir and location:
-            full_dir = os.path.join(location, manualsession_dir)
-        elif session_dir and location:
+        # (ManualSessionDrive.manualsession_dir is the parent of all the sessions)
+        if session_dir:
             full_dir = os.path.join(location, session_dir)
-        elif session_dir:
-            full_dir = session_dir
+        elif manualsession_dir:
+            full_dir = os.path.join(location, manualsession_dir)
         else:
             full_dir = ""
 
-        # Resolve the stacked FITS path
-        if stacked_fits and os.path.isfile(stacked_fits):
+        # Resolve the stacked FITS path (a disconnected network drive isn't waited for)
+        if stacked_fits and not network_drive_offline(stacked_fits) and os.path.isfile(stacked_fits):
             fits_path = stacked_fits
         elif stacked_fits and full_dir:
             fits_path = os.path.join(full_dir, os.path.basename(stacked_fits))
         else:
             fits_path = None
 
-        path_accessible = bool(fits_path and os.path.isfile(fits_path))
+        path_accessible = bool(fits_path and not network_drive_offline(fits_path) and os.path.isfile(fits_path))
         if not path_accessible:
             unreachable_sessions.append({
                 "session_name": session_name,
@@ -4328,10 +4348,10 @@ async def generate_siril_megastack_json_manual(conn, rows):
             "gain":            0,   # not stored for manual sessions
             "binning":         1,
             "shots_stacked":   0,
-            "min_temp":        int(min_temp) if min_temp is not None else None,
-            "max_temp":        int(max_temp) if max_temp is not None else None,
-            "ra":              float(ra) if ra else None,
-            "dec":             float(dec) if dec else None,
+            "min_temp":        int(float(min_temp)) if min_temp not in (None, "") else None,
+            "max_temp":        int(float(max_temp)) if max_temp not in (None, "") else None,
+            "ra":              _coordinate(ra, is_ra=True),
+            "dec":             _coordinate(dec),
             "pre_stacked":     True,   # always — these are fully processed outputs
             "is_mosaic":       False,  # manual sessions are single-frame stacks
             "path_accessible": path_accessible,
@@ -4373,8 +4393,8 @@ async def generate_siril_megastack_json_manual(conn, rows):
         "type":            "megastack",
         "source":          "manual",  # distinguishes from backup megastack
         "object":          target,
-        "ra":              float(ra) if ra else None,
-        "dec":             float(dec) if dec else None,
+        "ra":              _coordinate(ra, is_ra=True),
+        "dec":             _coordinate(dec),
         "dwarf":           dwarf_names_seen[0] if dwarf_names_seen else "",
         "single_dwarf":    single_dwarf,
         "dwarfs":          dwarf_names_seen,

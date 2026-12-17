@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from api.dwarf_backup_db_api import get_backupDrive_list, get_dwarf_Names
+from api.drive_access import path_isdir
 from api.dwarf_backup_fct import get_local_dwarf_dir, scan_backup_folder
 from api.dwarf_backup_fct import print_log
 from api.archive_paths import migrate_results
@@ -45,7 +46,7 @@ class Target:
 
     @property
     def reachable(self) -> bool:
-        return bool(self.path) and os.path.isdir(self.path)
+        return bool(self.path) and path_isdir(self.path)
 
 
 def list_targets(conn) -> list[Target]:

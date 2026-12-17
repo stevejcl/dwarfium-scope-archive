@@ -7,6 +7,7 @@ import os
 from nicegui import native, app, run, ui, background_tasks
 
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
+from api.drive_access import network_drive_offline
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_fct import scan_backup_folder, insert_or_get_backup_drive, list_error_integrity  
 
@@ -192,7 +193,7 @@ class ConfigApp(DbPageMixin):
         self.history_container.visible = False  # reset visibility on drive change
 
         journal_path = os.path.join(backup_path, "transfer_journal.json")
-        if not os.path.isfile(journal_path):
+        if network_drive_offline(journal_path) or not os.path.isfile(journal_path):
             return
 
         try:
@@ -462,6 +463,16 @@ class ConfigApp(DbPageMixin):
         if moved:
             ui.notify(t("backup_sessions_moved", count=moved), type="info")
 
+    async def _check_reachable(self, path):
+        """False, the user told, when the backup folder can't be read: its
+        drive is disconnected or the folder is gone."""
+        def _reachable():
+            return not network_drive_offline(path) and os.path.isdir(path)
+        if await run.io_bound(_reachable):
+            return True
+        ui.notify(t("backup_folder_unreachable", path=path), type="negative", timeout=8000)
+        return False
+
     async def analyze_drive(self):
         location = self.backupDrive_location.value
         if not location:
@@ -469,6 +480,8 @@ class ConfigApp(DbPageMixin):
             return
 
         astroDir = self.backupDrive_astroDir.value or ""
+        if not await self._check_reachable(os.path.join(location, astroDir)):
+            return
 
         # Dialog to block interaction and show progress
         with ui.dialog().props('persistent')  as dialog, ui.card().style('width: 800px; max-width: none'):
@@ -551,6 +564,8 @@ class ConfigApp(DbPageMixin):
             return
 
         astroDir = self.backupDrive_astroDir.value or ""
+        if not await self._check_reachable(os.path.join(location, astroDir)):
+            return
 
         # Dialog to block interaction and show progress
         with ui.dialog().props('persistent')  as dialog, ui.card().classes("w-full p-4").style("max-width: 1200px; height: 800px; margin: auto"):

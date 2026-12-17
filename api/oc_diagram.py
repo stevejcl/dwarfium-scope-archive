@@ -19,6 +19,7 @@ import os
 import re
 from pathlib import Path
 
+from api.drive_access import network_drive_offline
 from api.archive_paths import PHOTOMETRY_DIR
 from api.photometry_results import read_extrema
 
@@ -85,6 +86,8 @@ def collect(star: str, roots) -> tuple[list[dict], list[dict]]:
     "session", "instrument", "mag", "mtime"} -, the elements each file used)."""
     points, elements = [], []
     for root in dict.fromkeys(str(r) for r in roots if r):
+        if network_drive_offline(root):   # not waited for: about 20 s, Explore frozen
+            continue
         base = Path(root) / PHOTOMETRY_DIR
         try:
             star_dirs = [d for d in base.iterdir() if d.is_dir() and _key(d.name) == _key(star)]

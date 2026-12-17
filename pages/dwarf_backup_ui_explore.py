@@ -17,7 +17,8 @@ import time
 import urllib.parse
 from glob import glob
 from nicegui import app, run, ui, background_tasks
-from api.dwarf_backup_db import DB_NAME, connect_db
+from api.drive_access import path_exists, path_isdir
+from api.dwarf_backup_db import DB_NAME, close_db, connect_db
 from components.session_notes import session_notes_widget
 from api import sky_map_hidden
 from api.dark_library_legacy import folder_firmware
@@ -72,6 +73,8 @@ ALL_SESSIONS = "[ALL SESSIONS]"
 # sessions lists (the dropdown and the one under it)
 DENSE_LIST_MIN = 10
 DENSE_LIST_SESSION_MIN = 14
+# "Prepare for Siril": sessions shown at a time in its list
+SIRIL_PICKER_PAGE = 30
 # The sessions' gallery and the mouse wheel: a session per notch (100 px in
 # Chrome / Edge), its image once it stopped that long, thumbnails loaded ahead
 GALLERY_WHEEL_STEP_PX = 100
@@ -231,6 +234,7 @@ class ExploreApp(DbPageMixin):
         self.selected_path = ""
         self.selected_DeleteEntryInfo = None
         self.current_session_row = None
+        self.session_offline = False   # the selected session's network drive doesn't answer
         self.current_backup_location = None
         self.classified_label = None
         self.expanded_nodes = set()
@@ -694,9 +698,22 @@ class ExploreApp(DbPageMixin):
                 )
             if match:
                 oid, dso_id, is_group = match
-                self.loading_spinner.set_visibility(True)
-                ui.timer(0.1, lambda o=oid, d=dso_id, g=is_group, sid=current_sid:
-                         self._handle_object_click_work(o, d, g, session_id=sid), once=True)
+                # Through _handle_object_click(): its timer is made in the page's
+                # client. A bare ui.timer here ran in a slot whose parent was
+                # deleted by the list rebuild, and _mobile_go_right()'s
+                # ui.run_javascript raised "parent element ... has been deleted"
+                self._handle_object_click(oid, self.selected_object,
+                                          self.selected_object_description,
+                                          dso_id, is_group, current_sid)
+            elif self.selected_object_id is None and getattr(self, "_last_click", None):
+                # "[ALL]" entry of an object: its own click shown again
+                # Through _handle_object_click(), as the [ALL SESSIONS] view above:
+                # its timer is made in the page's client, not in the slot of the
+                # list being rebuilt ("parent element ... has been deleted")
+                oid, dso_id, is_group = self._last_click
+                self._handle_object_click(oid, self.selected_object,
+                                          self.selected_object_description,
+                                          dso_id, is_group, current_sid)
             else:
                 print(f"[Score] No match found for selected_object_id={self.selected_object_id} name='{self.selected_object}'")
 
@@ -1191,6 +1208,9 @@ class ExploreApp(DbPageMixin):
         self.selected_object_id = oid
         self.selected_object_description = desc 
         self.selected_object_is_group = is_group
+        # Kept to show the same view again after a rescoring: an "[ALL]" entry
+        # (oid None) is not in self.objects, it can't be found back by its name
+        self._last_click = (oid, dso_id, is_group)
         fn = lambda: self._handle_object_click_work(oid, dso_id, is_group, session_id)
         _client = getattr(self, '_ui_client', None)
         if _client:
@@ -1432,8 +1452,6 @@ class ExploreApp(DbPageMixin):
             file_path = files[0][1]
             backup_path = files[0][6]  # location from BackupDrive or USB Dwarf
 
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path)
-            
             select_file = [file_path]
             self.label_to_index[file_path] = 0
             self.file_list.set_options(select_file, value=select_file[0])
@@ -1661,7 +1679,7 @@ class ExploreApp(DbPageMixin):
             folder_path = os.path.normpath(directory)
         else:
             folder_path = os.path.normpath(self.selected_path)
-        if folder_path and os.path.exists(folder_path):
+        if folder_path and path_exists(folder_path):
             open_folder_on_pc(folder_path)
         else:
             print("Folder does not exist!")
@@ -1674,7 +1692,7 @@ class ExploreApp(DbPageMixin):
 
         folder_path = os.path.normpath(folder_path)
 
-        if not os.path.exists(folder_path):
+        if not path_exists(folder_path):
             ui.notify(t("folder_not_exist", path=folder_path), color="negative")
             return
 
@@ -1719,7 +1737,7 @@ class ExploreApp(DbPageMixin):
 
         folder_path = os.path.normpath(folder_path)
 
-        if not os.path.exists(folder_path):
+        if not path_exists(folder_path):
             ui.notify(t("folder_not_exist", path=folder_path), color="negative")
             return
 
@@ -1764,11 +1782,11 @@ class ExploreApp(DbPageMixin):
 
         dwarf_folder_path = os.path.normpath(dwarf_folder_path)
 
-        if not os.path.exists(dwarf_folder_path):
+        if not path_exists(dwarf_folder_path):
             ui.notify(t("folder_not_exist", path=dwarf_folder_path), color="negative")
             return
 
-        if not self.path_result_on_backupDrive or not os.path.exists(self.path_result_on_backupDrive):
+        if not self.path_result_on_backupDrive or not path_exists(self.path_result_on_backupDrive):
             ui.notify(t("folder_not_exist", path=self.path_result_on_backupDrive), color="negative")
             return
 
@@ -1951,8 +1969,15 @@ class ExploreApp(DbPageMixin):
             # display Values
             info_stack = t("restack") if is_Restacked(session_dir) else t("taken")
             star_icon = '⭐ ' if is_favorite else '☆ '
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id())
-            self.selected_path = os.path.dirname(full_path)
+            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id(),
+                                             skip_offline=True)
+            # Its network drive disconnected: what the database knows is shown,
+            # nothing read on the drive (Windows waits about 20 s, the page
+            # frozen) - no folder selected, so no action on it either
+            self.session_offline = not full_path
+            if self.session_offline:
+                full_path = os.path.join(backup_path or "", file_path)
+            self.selected_path = "" if self.session_offline else os.path.dirname(full_path)
             self.current_session_full_dir = self.selected_path
             self.fg_fix_icon.visible = (self.mode == "backup" and "_WIDE_" in os.path.basename(self.selected_path).upper()
                                         and foreground_fix.can_repair(self.selected_path))
@@ -1988,7 +2013,7 @@ class ExploreApp(DbPageMixin):
             _qstr = f"  {_quality_stars(_qscore)}" if _qscore is not None else ""
             details.append(f"📊 Stacks: {bad_icon}{stacks}{_qstr}")
 
-            self.astro_files = check_files(full_path)
+            self.astro_files = {} if self.session_offline else check_files(full_path)
 
             with self.details_files:
                 label = ui.item_label(f"{details_files_text}").props('header').classes('text-bold').props('clickable').classes(f'cursor-pointer {self.get_hover_class()} transition-colors duration-200 rounded')
@@ -2035,7 +2060,7 @@ class ExploreApp(DbPageMixin):
                 
                 # get exposure for Restacked session
                 exposure_time = format_seconds_hms(exp_value * stacks)
-                if is_Restacked(session_dir):
+                if is_Restacked(session_dir) and not self.session_offline:
                     if "_MOSAIC_" in full_path:
                         exposure_time = format_seconds_hms(get_total_mosaic_exposure(os.path.dirname(full_path)))
                     else:
@@ -2048,6 +2073,17 @@ class ExploreApp(DbPageMixin):
                 # --- Session Notes + score button (need backup_entry_id) ---
                 _be_id = get_backup_entry_id_by_dwarf_data(self.conn, dwarf_data_id)
                 _quality_str = f" - {t('image_quality')} {_qdot} {_qstr2}" if self.mode != "dwarf" else ""
+                # Star size measured on the stacked FITS (tools/quality_scan.py): why a
+                # long session can score low. Columns missing before the first scoring.
+                if _quality_str and _be_id:
+                    try:
+                        _f = self.conn.execute(
+                            "SELECT focus_fwhm_arcsec, focus_roundness FROM SessionQuality WHERE backup_entry_id = ?",
+                            (_be_id,)).fetchone()
+                        if _f and _f[0]:
+                            _quality_str += f" | FWHM {_f[0]:.1f}\" r={_f[1]:.2f}"
+                    except Exception:
+                        pass
                 with ui.row().classes('w-full gap-x-8 gap-y-0 items-center'):
                     ui.item(f"📊 {stacks} {t('stacked_shots') if stacks > 1 else t('stacked_shots_one')} {exposure_time}{_quality_str}").classes(color)
                     if not _qscore and _be_id and self.mode != "dwarf":
@@ -2098,7 +2134,7 @@ class ExploreApp(DbPageMixin):
                     # shown here) - said, with the way to repair it
                     from api.session_repair import missing_stack
                     failed_capture = (repair_row["status"] == "ERROR") if repair_row else (
-                        "_MOSAIC_" not in session_dir.upper() and missing_stack(os.path.dirname(full_path)))
+                        not self.session_offline and "_MOSAIC_" not in session_dir.upper() and missing_stack(os.path.dirname(full_path)))
                     if failed_capture:
                         with ui.item():
                             with ui.row().classes("items-center gap-2"):
@@ -2116,7 +2152,7 @@ class ExploreApp(DbPageMixin):
 
                 # --- Merge in progress badge (from repairInfo.json on disk) ---
                 repair_info_path = os.path.join(os.path.dirname(full_path), "repairInfo.json")
-                if os.path.exists(repair_info_path):
+                if not self.session_offline and os.path.exists(repair_info_path):
                     try:
                         import json as _json
                         with open(repair_info_path, "r", encoding="utf-8") as _f:
@@ -2250,6 +2286,20 @@ class ExploreApp(DbPageMixin):
         self.details_preview.clear()
         self.preview_image_type = get_extension(preview_image_path)
         self.preview_image_path = preview_image_path
+
+        if self.session_offline:
+            self.nb_fits_files = self.nb_failed_fits_files = None
+            self.nb_tiff_files = self.nb_failed_tiff_files = None
+            self.nb_trash_frames = 0
+            self.fullscreen_image.visible = False
+            self.preview_image.visible = False
+            drive = os.path.splitdrive(preview_image_path)[0]
+            self.no_image_label.text = t('explore_drive_offline', drive=drive)
+            with self.details_preview:
+                ui.item_label(t('explore_drive_offline', drive=drive)).props('header').classes('text-red-600 text-bold p-4')
+                ui.item(f"{t('filename')}: {preview_image_path}").classes('text-sm py-0 min-h-0 leading-tight')
+                self.get_details_presence_label(preview_image_path, "")
+            return
 
         # convert Fits for preview
         preview_image_path = await self.set_preview(self.preview_image_path)
@@ -2478,7 +2528,8 @@ class ExploreApp(DbPageMixin):
                 result_on_Dwarf = get_session_present_in_Dwarf(self.conn, session_dir)
                 print(f"result_on_Dwarf: {result_on_Dwarf}")
                 if result_on_Dwarf:
-                    dwarf_full_path = get_Backup_fullpath (self.conn, result_on_Dwarf[2], "", result_on_Dwarf[3], self.get_selected_dwarf_id())
+                    dwarf_full_path = get_Backup_fullpath (self.conn, result_on_Dwarf[2], "", result_on_Dwarf[3], self.get_selected_dwarf_id(),
+                                                           skip_offline=True)   # "": its drive doesn't answer
                     print(f"dwarf_full_path: {dwarf_full_path}")
                     if is_path_local_dwarf_dir(dwarf_full_path):
                         return {
@@ -2487,7 +2538,7 @@ class ExploreApp(DbPageMixin):
                             .on('click', lambda: self.open_folder(os.path.dirname(dwarf_full_path))) \
                             .classes("text-green-600 pl-4 pr-4 pb-4 cursor-pointer hover:underline")
                         }
-                    elif os.path.isdir(os.path.dirname(dwarf_full_path)):
+                    elif dwarf_full_path and os.path.isdir(os.path.dirname(dwarf_full_path)):
                         self.path_result_on_dwarf = os.path.dirname(dwarf_full_path)
                         return {
                             self._presence_header(f"Actually available on {result_on_Dwarf[1]}", self._dwarf_copy_url(result_on_Dwarf), "pb-4"),
@@ -2509,9 +2560,12 @@ class ExploreApp(DbPageMixin):
                         self.conn, 
                         result_on_backupDrive[2],
                         "",
-                        result_on_backupDrive[4]
+                        result_on_backupDrive[4],
+                        skip_offline=True
                     )
-                    if os.path.isdir(os.path.dirname(backup_full_path)):
+                    if not backup_full_path:   # its network drive doesn't answer: the path only
+                        backup_full_path = os.path.join(result_on_backupDrive[2] or "", result_on_backupDrive[4])
+                    elif os.path.isdir(os.path.dirname(backup_full_path)):
                         self.path_result_on_backupDrive = os.path.dirname(backup_full_path)
                     return {
                         self._presence_header(t("backup_available_on"), self._backup_copy_url(result_on_backupDrive)),
@@ -2590,14 +2644,14 @@ class ExploreApp(DbPageMixin):
         with self.icon_row:
             if not self.open_folder_icon:
                 self.open_folder_icon = ActionIcon(t("open_folder_icon"), "folder_open", lambda: self.open_folder())
-            elif self.selected_path and os.path.isdir(self.selected_path):
+            elif self.selected_path and path_isdir(self.selected_path):
                 self.open_folder_icon.enable()
             else:
                 self.open_folder_icon.disable()
 
             if not self.fullscreen_icon:
                 self.fullscreen_icon = ActionIcon(t("show_fullscreen_img"), "fullscreen", self.image_dialog.open)
-            elif self.selected_path and os.path.isdir(self.selected_path):
+            elif self.selected_path and path_isdir(self.selected_path):
                 self.fullscreen_icon.visible = True
                 self.fullscreen_icon.enable()
             else:
@@ -2698,7 +2752,7 @@ class ExploreApp(DbPageMixin):
 
             if not self.delete_session_icon:
                 self.delete_session_icon = ActionIcon(t("delete_session"), "delete", lambda: self.delete_directory(), danger=True).classes('ml-4')
-            elif self.mode == "backup" and self.selected_path and os.path.isdir(self.selected_path):
+            elif self.mode == "backup" and self.selected_path and path_isdir(self.selected_path):
                 self.delete_session_icon.visible = True
                 self.delete_session_icon.enable()
             else:
@@ -2737,7 +2791,7 @@ class ExploreApp(DbPageMixin):
 
             if not self.action_fits_files_icon:
                 self.action_fits_files_icon = ActionIcon("", "cleaning_services", lambda: self.cleanup_fits())
-            elif self.mode != "backup" and self.only_on_backup.value and self.selected_path and os.path.isdir(self.selected_path):
+            elif self.mode != "backup" and self.only_on_backup.value and self.selected_path and path_isdir(self.selected_path):
                 print(f"nb fits files: {self.nb_fits_files}")
                 print(f"nb_failed fits files: {self.nb_failed_fits_files}")
                 if (self.nb_fits_files and self.nb_fits_files > 0) or (self.nb_failed_fits_files and self.nb_failed_fits_files > 0):
@@ -2815,7 +2869,8 @@ class ExploreApp(DbPageMixin):
             info_stack = t("restack") if is_Restacked(session_dir) else t("taken")
             details_session = f"⚙️ Exp {exp}, Gain {gain}, {astro_filter} 📊 Stacks {stacks}"
 
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id())
+            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id(),
+                                             skip_offline=True)
             base_folder = full_path.replace("\\", "/").rsplit(file_path.replace("\\", "/"), 1)[0]
             object_name,_ =  get_name_object(descriptionDB)
 
@@ -2868,7 +2923,8 @@ class ExploreApp(DbPageMixin):
             info_stack = t("restack") if is_Restacked(session_dir) else t("taken")
             details_session = f"⚙️ Exp {exp}, Gain {gain}, {astro_filter} 📊 Stacks {stacks}"
 
-            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id())
+            full_path = get_Backup_fullpath (self.conn, backup_path, "", file_path, self.get_selected_dwarf_id(),
+                                             skip_offline=True)
             base_folder = full_path.replace("\\", "/").rsplit(file_path.replace("\\", "/"), 1)[0]
             object_name,_ =  get_name_object(descriptionDB)
 
@@ -3370,35 +3426,45 @@ class ExploreApp(DbPageMixin):
 
         preview_dialog.open()
     
-    def _get_thumb_url(self, lbl, idx):
-        thumb_url = None
+    def _get_session_images(self, labels, dwarf_id):
+        """{label: (small image, image)} of these sessions, None for the ones
+        without. Reads the disks: to be run with run.io_bound()."""
+        return {lbl: self._get_session_image(lbl, self.label_to_index.get(lbl), dwarf_id) for lbl in labels}
+
+    def _get_session_image(self, lbl, idx, dwarf_id):
+        if idx is None or idx >= len(self.all_files_rows):
+            return None
         row = self.all_files_rows[idx]
         file_path = row[1]
         backup_path = row[6]
         try:
             full_path = get_Backup_fullpath(
-                self.conn, backup_path, "", file_path, self.get_selected_dwarf_id()
+                self.conn, backup_path, "", file_path, dwarf_id, skip_offline=True
             )
             if full_path and os.path.exists(full_path):
-                thumb_url = full_path
+                small = os.path.join(os.path.dirname(full_path), "stacked_thumbnail.jpg")
+                return (small if os.path.exists(small) else full_path), full_path
         except Exception as ex:
             print(f"[siril_picker] thumbnail resolution failed for {lbl}: {ex}")
-        finally:
-            return thumb_url
+        return None
 
     async def open_siril_session_picker_dialog(self):
         """Open a dialog listing all sessions for the current object, each with
         a checkbox (same label presentation as the main session list), plus
         Select all / Deselect all buttons. On confirm, generates the Siril
         megastack JSON from the checked sessions.
+
+        SIRIL_PICKER_PAGE sessions are shown at a time: with all of them and
+        their images (957 sessions, user-reported Dec 2026) the page froze,
+        then lost its connection.
         """
         labels = self._session_labels or list(self.label_to_index.keys())
         if len(labels) < 2:
             ui.notify(t("siril_megastack_min2"), type="warning")
             return
 
-        checked = set()
-        checkboxes = {}
+        checked = set()       # of all the pages
+        checkboxes = {}       # of the page shown
         stack_mode_holder = {"value": "raw"}
 
         with ui.dialog() as dialog, ui.card().classes("p-4 gap-3 w-full max-w-screen-lg").style("min-height: 80vh;"):
@@ -3412,68 +3478,70 @@ class ExploreApp(DbPageMixin):
             ui.separator()
 
             with ui.row().classes("items-center gap-4"):
-                select_all_cb = ui.checkbox(t("select_all"))
+                select_all_cb = ui.checkbox(t("select_all"), on_change=lambda e: toggle_all(e.value))
                 ui.button(t("deselect_all"), on_click=lambda: toggle_all(False)).props("flat dense")
+                count_label = ui.label(f"0 / {len(labels)}").classes("text-sm text-grey")
 
             def toggle_all(state: bool):
-                select_all_cb.value = state
-                for lbl, cb in checkboxes.items():
-                    cb.value = state
+                checked.clear()
                 if state:
-                    checked.update(checkboxes.keys())
-                else:
-                    checked.clear()
-
-            def on_select_all_change(e):
-                toggle_all(e.value)
-
-            select_all_cb.on_value_change(on_select_all_change)
+                    checked.update(labels)
+                select_all_cb.value = state
+                for cb in checkboxes.values():
+                    cb.value = state
+                count_label.text = f"{len(checked)} / {len(labels)}"
 
             def set_checked(lbl, state):
-                cb = checkboxes[lbl]
-                cb.value = state          # updates the display of the box
                 if state:
-                    checked.add(lbl)
-                else:
-                    checked.discard(lbl)  # updates the status
-
-            def on_cb_change(e, lbl):
-                if e.value:
                     checked.add(lbl)
                 else:
                     checked.discard(lbl)
+                if lbl in checkboxes:
+                    checkboxes[lbl].value = state   # updates the display of the box
+                count_label.text = f"{len(checked)} / {len(labels)}"
 
-            with ui.scroll_area().classes("w-full").style("max-height: 65vh; min-height: 500px;"):
-                for lbl in labels:
-                    with ui.row().classes("items-center gap-2 flex-nowrap"):
-                        cb = ui.checkbox(on_change=lambda e, l=lbl: set_checked(l, e.value)).classes("shrink-0")
-                        checkboxes[lbl] = cb
+            with ui.scroll_area().classes("w-full").style("max-height: 65vh; min-height: 500px;") as scroll:
+                rows_area = ui.column().classes("w-full gap-2")
 
-                        # --- popup  ---
-                        idx = self.label_to_index.get(lbl)
-                        if idx is not None:
-                            thumb_url = await run.io_bound(self._get_thumb_url, lbl, idx)
+            async def show_page(number):
+                first = (number - 1) * SIRIL_PICKER_PAGE
+                page_labels = labels[first:first + SIRIL_PICKER_PAGE]
+                checkboxes.clear()
+                rows_area.clear()
+                image_slots = {}
+                with rows_area:
+                    for lbl in page_labels:
+                        with ui.row().classes("items-center gap-2 flex-nowrap"):
+                            checkboxes[lbl] = ui.checkbox(
+                                value=lbl in checked, on_change=lambda e, l=lbl: set_checked(l, e.value)
+                            ).classes("shrink-0")
+                            # keeps the lines aligned, also without an image
+                            image_slots[lbl] = ui.element("div").classes("w-16 h-16 shrink-0")
+                            # The label remains clickable for checking/unchecking.
+                            ui.label(lbl).classes("break-all cursor-pointer").on(
+                                "click", lambda e, l=lbl: set_checked(l, l not in checked)
+                            )
+                scroll.scroll_to(percent=0)
 
-                            if thumb_url:
-                                img = ui.image(thumb_url).classes(
-                                    "w-16 h-16 shrink-0 rounded object-cover cursor-pointer"
-                                ).props("fit=cover")
-
-                                img.on(
-                                    "click",
-                                    lambda e, url=thumb_url, l=lbl: self._show_siril_thumbnail_preview(url, l, set_checked, l in checked),
-                                )
-                            else:
-                                # maintains line alignment even without preview
-                                ui.element("div").classes("w-16 h-16 shrink-0")
-
-                        # The label remains clickable for checking/unchecking.
-                        ui.label(lbl).classes("break-all cursor-pointer").on(
-                            "click", lambda e, l=lbl: set_checked(l, not checkboxes[l].value)
+                images = await run.io_bound(self._get_session_images, page_labels, self.get_selected_dwarf_id())
+                for lbl, found in (images or {}).items():
+                    slot = image_slots[lbl]
+                    if not found or slot.is_deleted:    # another page shown meanwhile
+                        continue
+                    with slot:
+                        ui.image(found[0]).classes(
+                            "w-16 h-16 rounded object-cover cursor-pointer"
+                        ).props("fit=cover loading=lazy").on(
+                            "click",
+                            lambda e, url=found[1], l=lbl: self._show_siril_thumbnail_preview(url, l, set_checked, l in checked),
                         )
-                        #ui.label(lbl).classes("break-all cursor-pointer").on(
-                        #    "click", lambda e, l=lbl, c=cb: (setattr(c, "value", not c.value))
-                        #)
+
+            if len(labels) > SIRIL_PICKER_PAGE:
+                ui.pagination(
+                    1, (len(labels) - 1) // SIRIL_PICKER_PAGE + 1, direction_links=True,
+                    on_change=lambda e: show_page(e.value),
+                ).props("max-pages=7").classes("self-center")
+
             ui.separator()
 
             # Stacking mode — "stacked_panels" uses each session's (or each
@@ -3496,7 +3564,7 @@ class ExploreApp(DbPageMixin):
                 ui.button(t("cancel"), on_click=dialog.close).props("flat color=grey")
 
                 async def on_confirm():
-                    selected = list(checked)
+                    selected = [lbl for lbl in labels if lbl in checked]
                     if len(selected) < 2:
                         ui.notify(t("siril_megastack_min2"), type="warning")
                         return
@@ -3506,6 +3574,7 @@ class ExploreApp(DbPageMixin):
                 ui.button(t("prepare_siril"), on_click=on_confirm).props("color=primary")
 
         dialog.open()
+        await show_page(1)
 
     async def prepare_siril_json(self):
         """Generate siril JSON for the current object's session(s).
@@ -3621,12 +3690,19 @@ class ExploreApp(DbPageMixin):
 
         self.loading_spinner.set_visibility(True)
         try:
-            data = await generate_siril_megastack_json(
-                self.conn,
-                selected_rows,
-                self.current_backup_location or "",
-                stack_mode=stack_mode,
-            )
+            backup_location = self.current_backup_location or ""
+
+            def _generate():
+                # In a thread, with its own connection: it reads every
+                # session's folder, the page stays connected meanwhile
+                conn = connect_db(self.database)
+                try:
+                    return asyncio.run(generate_siril_megastack_json(
+                        conn, selected_rows, backup_location, stack_mode=stack_mode))
+                finally:
+                    close_db(conn)
+
+            data = await run.io_bound(_generate)
         except Exception as e:
             ui.notify(t("fits_json_error", error=e), type="negative")
             self.loading_spinner.set_visibility(False)
@@ -3638,7 +3714,9 @@ class ExploreApp(DbPageMixin):
             if len(unreachable) == 1:
                 ui.notify(t("folder_not_exist", path=unreachable[0].get("session_dir", "")), color="negative")
             else:
-                paths = ", ".join(s.get("session_name", "") for s in unreachable)
+                paths = ", ".join(s.get("session_name", "") for s in unreachable[:5])
+                if len(unreachable) > 5:
+                    paths += f"… (+{len(unreachable) - 5})"
                 ui.notify(t("folder_not_exist", path=paths), color="negative")
 
         json_str = json.dumps(data, indent=2, ensure_ascii=False)
@@ -3814,7 +3892,7 @@ class ExploreApp(DbPageMixin):
         self.ensure_conn()
         rows, paths = [], []
         for row in self.all_files_rows:
-            full_path = get_Backup_fullpath(self.conn, row[6], "", row[1], dwarf_id)
+            full_path = get_Backup_fullpath(self.conn, row[6], "", row[1], dwarf_id, skip_offline=True)
             rows.append(row)
             paths.append(full_path or "")
         await dwarf_megastack.open_picker(self.conn, dwarf_id, rows, paths)
@@ -3828,7 +3906,7 @@ class ExploreApp(DbPageMixin):
             return
         path = self.selected_path
         session_dir = os.path.basename(os.path.normpath(path)) if path else ""
-        if not path or not os.path.isdir(path) or is_Restacked(session_dir) or not frame_review.has_frames(path):
+        if not path or not path_isdir(path) or is_Restacked(session_dir) or not frame_review.has_frames(path):
             icon.visible = False
             return
         self.frame_review_needs_usb = self.mode != "backup" and is_path_local_dwarf_dir(path)
@@ -3865,7 +3943,7 @@ class ExploreApp(DbPageMixin):
         """The selected wide session's foreground fixed from its raw subs
         (components/foreground_repair.py)."""
         path = self.selected_path
-        if not path or not os.path.isdir(path):
+        if not path or not path_isdir(path):
             ui.notify(t("folder_not_exist", path=path), color="negative")
             return
         foreground_repair.open_repair_dialog(path, on_fixed=lambda res: self._show_fixed_tab(path, select=True))
@@ -4208,7 +4286,7 @@ class ExploreApp(DbPageMixin):
             ui.notify(t("frames_usb_hint"), type="warning", multi_line=True, timeout=10000)
             return
         path = self.selected_path
-        if not path or not os.path.isdir(path):
+        if not path or not path_isdir(path):
             ui.notify(t("folder_not_exist", path=path), color="negative")
             return
         on_dwarf = self.mode != "backup"
@@ -4263,7 +4341,7 @@ class ExploreApp(DbPageMixin):
                     # Restore: pass the full backup path of the session directory
                     file_path = row[1]
                     backup_path = row[6]
-                    full_path = get_Backup_fullpath(self.conn, backup_path, "", file_path, dwarf_id)
+                    full_path = get_Backup_fullpath(self.conn, backup_path, "", file_path, dwarf_id, skip_offline=True)
                     session_path = os.path.dirname(full_path)
                     if session_path and session_path not in session_names:
                         session_names.append(session_path)

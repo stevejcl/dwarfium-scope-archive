@@ -350,7 +350,7 @@ class ConfigApp:
         try:
             close_db(self.conn)
             print(f"🔍 Scanning: {dwarf_location}")
-            total, deleted = scan_backup_folder(self.database, dwarf_location, None, self.dwarf_id, None)
+            total, deleted, _ = scan_backup_folder(self.database, dwarf_location, None, self.dwarf_id, None)
             if deleted and deleted > 1:
                 messagebox.showinfo("Analysis Complete", f"{total} new files found, {deleted} files are s not more present.")
             elif deleted == 1:
@@ -375,7 +375,7 @@ class ConfigApp:
 
             close_db(self.conn)
             print(f"🔍 Scanning: {location}-{astroDir}")
-            total, deleted = scan_backup_folder(self.database, location, astroDir, dwarf_id, backup_drive_id)
+            total, deleted, _ = scan_backup_folder(self.database, location, astroDir, dwarf_id, backup_drive_id)
             if deleted > 1:
                 messagebox.showinfo("Analysis Complete", f"{total} new files found, {deleted} files are s not more present.")
             elif deleted == 1:

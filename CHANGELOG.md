@@ -1,5 +1,44 @@
 # Changelog
 
+## [V3.4.9] - 2026-12-16
+
+### Added
+- Explore: show the star size (FWHM) and roundness measured on the stacked image, next to the quality score.
+- MTP Device: the Dwarf's backup drives are offered as destination (disconnected ones are marked); the copied session is then analysed, as after a transfer. A message asks to stay on the page during the copy.
+- MTP Device: the sessions of the RESTACKED and STARTRAILS folders are listed and copied one by one, to the root of the backup drive or to its folder of the same name (created if needed).
+- Siril script: the "Build failed" message now shows the failed command or step, its error and the log location.
+
+### Changed
+- Quality score: now takes sharpness into account. Sessions with blurred or elongated stars score lower, with a reduced penalty above 6 hours of exposure. Mosaics are not affected by this.
+- Quality score: more gradual exposure scale (1h = 50, 3h = 80, 6h = 100); it previously reached its maximum at about 2h45.
+- Existing scores only change when a session is scored again.
+
+### Fixed
+- Explore: the selected object's view is restored after rescoring, including for "[ALL]" entries.
+- Explore: selecting "[ALL SESSIONS]" or opening a session no longer freezes for about 20 seconds ("Connection lost") when its network drive is disconnected; the session's details are shown with a message.
+- Manual sessions (Explore, edit, Prepare for Siril): no more freeze either when the network drive is disconnected; a session can't be deleted while its drive is disconnected.
+- Explore: opening a session with photometry results no longer freezes on disconnected network drives (O-C diagram).
+- All pages: after a brief disconnection, the page keeps working instead of losing its database access ("'NoneType' object..." error).
+- Backup Configuration: analysing or checking a disconnected drive now says its folder can't be reached, instead of "not enough values to unpack" or every session in error.
+- Report: the sizes of a disconnected drive are no longer scanned session by session; a message says the drive can't be reached.
+- Home, Transfer, Mosaic, Dark Library, Import Session, Dwarf and Analyze All: no more freeze when a network drive is disconnected; a transfer from or to it doesn't start, with a message.
+- Transfer: the free space is checked before each session is copied (not over Wi-Fi/FTP); a session that does not fit is not started.
+- Transfer of several sessions: when one fails (disk full), the sessions already copied are still analysed, and the result says how many were transferred and why it stopped, instead of "2 sessions transferred".
+- Transfer: the message of a failed transfer is now shown, and stays until it is closed.
+- Mosaic Merge / Repair: the free space is checked before anything is removed or copied; a failure says why ("Disk full"...) and its message stays until it is closed.
+- Mosaic Repair: a session is no longer marked as repaired when its files could not be copied back to the Dwarf.
+- Mosaic Merge: no longer stops at once ("merge aborted") when the work folder's paths exceed 260 characters.
+- Mosaic Merge / Repair: no longer stops after "Accept" when the page is slow to answer (large images): the end of the process was skipped without any message.
+- Repair of a failed session: the free space is checked before the new session's images are removed from the Dwarf.
+- MTP Device: the files are now really copied, subfolders included; the page said "Copied" but nothing was. The free space is checked first, each file is checked once received, and a failure is shown with its reason.
+- Analysis of a Dwarf or a backup drive: files that only differ by their date (one hour off on some USB drives, or received by FTP) are no longer copied again to the local folder.
+- Quality score: a session whose drive is disconnected keeps its score when scored again, instead of getting a lower one.
+- Command line: the analysis no longer fails once finished.
+- Prepare for Siril: no more freeze or disconnection with many sessions (900+): the list is shown page by page with small images, and the file is generated in the background, about 5 times faster.
+- Prepare for Siril: sessions whose coordinates are written as text ("0h42m46s") no longer make it fail.
+- Prepare for Siril: manual sessions without a temperature no longer make it fail, and their FITS file is looked for in the session's own folder (some were reported as unreachable).
+- Siril script: choosing an archive no longer stops on sessions with an incomplete shotsInfo.json ("KeyError: 'ir'").
+
 ## [V3.4.8] - 2026-12-08
 ### Added
 - Add Timezone to Observation locations

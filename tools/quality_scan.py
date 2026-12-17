@@ -16,9 +16,14 @@ Computes a quality score (0–100) for each BackupEntry using a two-pass approac
     - Entropy       : information content / detail      (20%)
     → score_C in [0, 100]
 
+  Pass 3 — Focus (only if score_A >= threshold, needs the stacked FITS):
+    - median star FWHM (arcsec) and roundness of the stacked FITS
+    → focus_factor in (0, 1], multiplies the score: 1 up to ~14", 0.4 at 26",
+      0.2 at 40" (blurred hours must not outweigh fewer sharp ones)
+
   Final score:
     score_A < threshold → quality_score = score_A
-    score_A >= threshold → quality_score = score_A * 0.6 + score_C * 0.4
+    score_A >= threshold → quality_score = (score_A * 0.6 + score_C * 0.4) * focus_factor
 
 Results are stored in the SessionQuality table (created automatically).
 
@@ -63,6 +68,27 @@ def _star(score: float) -> str:
     if score >= 50: return "⭐⭐⭐"
     if score >= 35: return "⭐⭐"
     return "⭐"
+
+def _interp(x: float, points: list) -> float:
+    """Piecewise-linear value at x of sorted (x, y) points, held flat outside."""
+    if x <= points[0][0]:
+        return float(points[0][1])
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if x <= x1:
+            return float(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
+    return float(points[-1][1])
+
+
+# Exposure score: (total hours, score)
+EXPOSURE_CURVE = [(0.0, 0.0), (1.0, 50.0), (3.0, 80.0), (6.0, 100.0)]
+
+# Focus, measured on the stacked FITS (Siril "Average Gaussian PSF" values of
+# two real DWARF 3 Tele sessions, Dec 2026: 2h24 -> FWHM 13.1", good; 3h16 ->
+# FWHM 26.2", blurred). Only two reference points: tune these constants.
+FOCUS_CURVE = [(14.0, 1.00), (26.0, 0.40), (40.0, 0.20)]   # (mean FWHM arcsec, factor)
+ROUNDNESS_CURVE = [(0.50, 0.85), (0.75, 1.00)]              # (minor/major, factor); both reference sessions: 0.78 - 0.79
+FOCUS_MIN_STARS = 15     # fewer measurable stars: no focus judgement, no penalty
+
 
 def _bar(score: float, width: int = 20) -> str:
     """ASCII progress bar."""
@@ -128,7 +154,10 @@ def ensure_quality_table(conn: sqlite3.Connection):
     # score_cleared: the score cleared by the user (api/sky_map_hidden.py) -
     # not scored again automatically
     for col, coltype in [("folder_size_bytes", "INTEGER"), ("folder_sized_at", "TEXT"),
-                         ("score_cleared", "INTEGER")]:
+                         ("score_cleared", "INTEGER"),
+                         ("focus_fwhm_px", "REAL"), ("focus_fwhm_arcsec", "REAL"),
+                         ("focus_roundness", "REAL"), ("focus_stars", "INTEGER"),
+                         ("focus_factor", "REAL")]:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(SessionQuality)").fetchall()]
         if col not in cols:
             conn.execute(f"ALTER TABLE SessionQuality ADD COLUMN {col} {coltype}")
@@ -247,14 +276,10 @@ def score_metadata(session: dict) -> tuple[float, dict]:
 
     total_exp_h = total_exp_s / 3600.0
 
-    # Sigmoid-ish scale: 0h=0, 1h≈50, 3h≈80, 6h+=100
-    if total_exp_h <= 0:
-        exp_score = 0.0
-    elif total_exp_h >= 6:
-        exp_score = 100.0
-    else:
-        exp_score = min(100.0, total_exp_h / 6.0 * 100.0 * (1 + math.log1p(total_exp_h)))
-        exp_score = min(100.0, exp_score)
+    # 0h=0, 1h=50, 3h=80, 6h+=100, linear in between. (The former formula
+    # min(100, h/6*100*(1+ln(1+h))) reached 100 from about 2h45, so every long
+    # session scored the same: Dec 2026, 2h24 -> 89, 3h16 -> 100.)
+    exp_score = _interp(total_exp_h, EXPOSURE_CURVE)
     details["total_exp_h"] = round(total_exp_h, 2)
     details["total_exp_s"] = total_exp_s
     details["exp_score"]   = round(exp_score, 1)
@@ -391,6 +416,156 @@ def score_jpeg(jpg_path: Path) -> tuple[float, dict]:
         return 0.0, {"error": "PIL not available"}
     except Exception as e:
         return 0.0, {"error": str(e)}
+
+
+# ── Pass 3 — focus (star size of the stacked FITS) ───────────────────────────
+
+# Plate scales (arcsec/px at the FITS resolution), as in api/astrometry_resolver.py
+_DWARF_PS = {
+    'DWARFII': 3.01, 'DWARF II': 3.01,           # D2 Tele, upscaled to 3840 px
+    'DWARFIII': 2.75, 'DWARF III': 2.75, 'DWARF 3': 2.75, 'DWARF3': 2.75,
+    'DWARFMINI': 4.03, 'DWARF MINI': 4.03,       # Mini Tele, 1920 px
+}
+
+
+def plate_scale_arcsec(hdr) -> float | None:
+    """Arcsec per pixel of a Dwarf FITS header, None when it can't be told."""
+    try:
+        telescop = str(hdr.get('TELESCOP', '')).strip().upper()
+        binning  = int(hdr.get('XBINNING', 1) or 1)
+        focallen = float(hdr.get('FOCALLEN') or 0)
+        xpixsz   = float(hdr.get('XPIXSZ') or 0)
+        is_wide  = 0 < focallen < 50          # the Tele lenses are 100 / 150 mm
+        if not is_wide:
+            ps = next((v for k, v in _DWARF_PS.items() if k in telescop), None)
+            if ps:
+                return ps * binning if binning > 1 else ps
+        if focallen > 0 and xpixsz > 0:
+            return xpixsz * binning / focallen * 206.265
+    except Exception:
+        pass
+    return None
+
+
+def find_stacked_fits(session: dict) -> Path | None:
+    """The session's stacked.fits on its backup drive, None for a mosaic
+    (a composite: its star size isn't one focus) or when not found."""
+    session_dir = session.get("session_dir") or ""
+    if "_MOSAIC_" in session_dir:
+        return None
+    drive_loc = session.get("drive_location") or ""
+    fits_rel  = session.get("stacked_fits_path") or ""
+    file_rel  = session.get("dwarf_file_path") or ""
+    candidates = []
+    if drive_loc and fits_rel:
+        candidates.append(Path(drive_loc) / fits_rel)
+    if drive_loc and file_rel:
+        candidates.append(Path(drive_loc) / Path(file_rel).parent / "stacked.fits")
+    for p in candidates:
+        try:
+            if p.exists():
+                return p
+        except Exception:
+            pass
+    return None
+
+
+def measure_focus(fits_path: Path) -> dict | None:
+    """Median FWHM (px, arcsec) and roundness of the stars of a stacked FITS.
+
+    Uses shape_at() / bright_stars() of extern/Dwarfium_archive_selector.py
+    (second moments of the unsaturated, isolated bright stars). The measuring
+    window grows with the stars: a fixed 8 px radius under-measured by 18 % a
+    9.5 px FWHM on synthetic stars, 14 - 20 px is within 2 %.
+    None when fewer than FOCUS_MIN_STARS stars could be measured.
+    """
+    import warnings
+    import numpy as np
+    from astropy.io import fits
+    from extern.Dwarfium_archive_selector import bright_stars, shape_at
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with fits.open(str(fits_path), memmap=False) as hdul:
+            hdr  = hdul[0].header
+            data = hdul[0].data
+    if data is None:
+        return None
+    data = np.asarray(data, dtype="float32")
+    if data.ndim == 3:                       # colour stack: mean of the channels
+        data = data.mean(axis=0) if data.shape[0] <= 4 else data.mean(axis=2)
+    if data.ndim != 2:
+        return None
+
+    saturation = float(np.nanmax(data)) * 0.95
+    stars = bright_stars(data, saturation=saturation, count=200, margin=36)
+    if len(stars) < FOCUS_MIN_STARS:
+        return None
+
+    shapes = []
+    for r, annulus in ((14, (18, 28)), (20, (24, 34))):
+        shapes = [s for s in (shape_at(data, x, y, r=r, annulus=annulus) for x, y in stars) if s]
+        if len(shapes) >= FOCUS_MIN_STARS and float(np.median([s[0] for s in shapes])) <= 7.0:
+            break        # sharp enough for the small window, else measure again with the large one
+    if len(shapes) < FOCUS_MIN_STARS:
+        return None
+
+    fwhm_px   = float(np.median([s[0] for s in shapes]))
+    roundness = float(np.median([s[1] for s in shapes]))
+    scale     = plate_scale_arcsec(hdr)
+    return {
+        "fwhm_px":     round(fwhm_px, 2),
+        "fwhm_arcsec": round(fwhm_px * scale, 2) if scale else None,
+        "roundness":   round(roundness, 3),
+        "stars":       len(shapes),
+    }
+
+
+# Long integrations soften the blur penalty: a restack of many nights is wider
+# (registration, mixed focus) but much deeper. Full penalty up to RELIEF_FROM_H
+# hours, then shrinking as RELIEF_FROM_H / hours, never below RELIEF_MIN.
+# (Dec 2026, user's 19h restack: 81 before the focus factor, 56 with it - too much.)
+RELIEF_FROM_H = 6.0
+RELIEF_MIN    = 0.25
+
+
+def focus_factor(fwhm_arcsec: float | None, roundness: float | None,
+                 total_exp_h: float = 0.0) -> float:
+    """Multiplier of the quality score in (0, 1]: 1 for sharp round stars, down to
+    0.4 for a FWHM of 26" and 0.2 for 40" (3h of blurred data must not outweigh
+    fewer sharp ones). The penalty is relieved above RELIEF_FROM_H hours of exposure."""
+    factor = _interp(fwhm_arcsec, FOCUS_CURVE) if fwhm_arcsec else 1.0
+    if roundness:
+        factor *= _interp(roundness, ROUNDNESS_CURVE)
+    if total_exp_h > RELIEF_FROM_H:
+        relief = max(RELIEF_MIN, RELIEF_FROM_H / total_exp_h)
+        factor = 1.0 - (1.0 - factor) * relief
+    return round(factor, 3)
+
+
+def score_focus(session: dict, total_exp_h: float = 0.0) -> dict | None:
+    """measure_focus() of a session + its factor, None when it can't be measured
+    (no FITS, mosaic, too few stars, error): the score is then left as is."""
+    fits_path = find_stacked_fits(session)
+    if not fits_path:
+        return None
+    try:
+        result = measure_focus(fits_path)
+    except Exception as e:
+        print(_c(YELLOW, f"  ⚠ focus not measured ({fits_path.name}): {e}"))
+        return None
+    if not result:
+        return None
+    result["factor"] = focus_factor(result["fwhm_arcsec"], result["roundness"], total_exp_h)
+    return result
+
+
+def _focus_cols(focus: dict | None) -> tuple:
+    """(fwhm_px, fwhm_arcsec, roundness, stars, factor) for the SessionQuality upsert."""
+    if not focus:
+        return (None, None, None, None, None)
+    return (focus["fwhm_px"], focus["fwhm_arcsec"], focus["roundness"],
+            focus["stars"], focus["factor"])
 
 
 # ── Report ────────────────────────────────────────────────────────────────────
@@ -559,20 +734,35 @@ def main():
                 pass1_only += 1
                 tag = _c(CYAN, f"A={score_a:5.1f}  (no JPEG found)")
 
+        # Pass 3 — focus: blur scales the score down
+        focus = None
+        if score_a >= args.threshold:
+            focus = score_focus(session, det_a.get("total_exp_h", 0.0))
+            if focus:
+                final_score = round(final_score * focus["factor"], 1)
+                tag += _c(CYAN, f"  FWHM={focus['fwhm_arcsec']}\"  r={focus['roundness']}  x{focus['factor']}")
+
         # Save
         scored_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         conn.execute("""
             INSERT INTO SessionQuality
-                (backup_entry_id, quality_score, total_exp_seconds, score_a, score_c, scored_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (backup_entry_id, quality_score, total_exp_seconds, score_a, score_c, scored_at,
+                 focus_fwhm_px, focus_fwhm_arcsec, focus_roundness, focus_stars, focus_factor)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(backup_entry_id) DO UPDATE SET
                 quality_score     = excluded.quality_score,
                 total_exp_seconds = excluded.total_exp_seconds,
                 score_a           = excluded.score_a,
                 score_c           = excluded.score_c,
                 scored_at         = excluded.scored_at,
+                focus_fwhm_px     = excluded.focus_fwhm_px,
+                focus_fwhm_arcsec = excluded.focus_fwhm_arcsec,
+                focus_roundness   = excluded.focus_roundness,
+                focus_stars       = excluded.focus_stars,
+                focus_factor      = excluded.focus_factor,
                 score_cleared     = 0
-        """, (session["id"], final_score, total_exp_s, score_a, score_c, scored_at))
+        """, (session["id"], final_score, total_exp_s, score_a, score_c, scored_at,
+              *_focus_cols(focus)))
         conn.commit()
 
         print(f"  [{i:4d}/{len(sessions)}]  {date_str}  {target:<38s}  "
@@ -605,6 +795,7 @@ def score_entry_ids(db_path: str, entry_ids: list, threshold: float = 40.0) -> i
             'dwarf_type','stacked_fits_path2']
 
     scored = 0
+    reachable = _reachable_folders()
     print(f"quality scoring for: {entry_ids}")
     for eid in entry_ids:
         rows = conn.execute("""
@@ -627,6 +818,8 @@ def score_entry_ids(db_path: str, entry_ids: list, threshold: float = 40.0) -> i
 
         for r in rows:
             session = dict(zip(keys, r))
+            if not reachable(session["drive_location"] or ""):
+                continue     # without its images the score would be wrong: the current one kept
             score_a, det_a = score_metadata(session)
             total_exp_s = det_a.get("total_exp_s", 0.0)
             score_c = None
@@ -637,26 +830,49 @@ def score_entry_ids(db_path: str, entry_ids: list, threshold: float = 40.0) -> i
             else:
                 final = score_a
 
+            focus = score_focus(session, det_a.get("total_exp_h", 0.0)) if score_a >= threshold else None
+            if focus:
+                final = round(final * focus["factor"], 1)
+
             scored_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             conn.execute("""
                 INSERT INTO SessionQuality
                     (backup_entry_id, quality_score, total_exp_seconds,
-                     score_a, score_c, scored_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                     score_a, score_c, scored_at,
+                     focus_fwhm_px, focus_fwhm_arcsec, focus_roundness, focus_stars, focus_factor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(backup_entry_id) DO UPDATE SET
                     quality_score=excluded.quality_score,
                     total_exp_seconds=excluded.total_exp_seconds,
                     score_a=excluded.score_a,
                     score_c=excluded.score_c,
                     scored_at=excluded.scored_at,
+                    focus_fwhm_px=excluded.focus_fwhm_px,
+                    focus_fwhm_arcsec=excluded.focus_fwhm_arcsec,
+                    focus_roundness=excluded.focus_roundness,
+                    focus_stars=excluded.focus_stars,
+                    focus_factor=excluded.focus_factor,
                     score_cleared=0
-            """, (eid, final, total_exp_s, score_a, score_c, scored_at))
+            """, (eid, final, total_exp_s, score_a, score_c, scored_at, *_focus_cols(focus)))
             conn.commit()
             scored += 1
 
     print(f"done : {scored}")
     conn.close()
     return scored
+
+def _reachable_folders():
+    """A function telling whether a folder can be read, asked once per folder:
+    a disconnected network drive isn't waited for (about 20 s in Windows)."""
+    from api.drive_access import network_drive_offline
+    known = {}
+
+    def reachable(path):
+        if path not in known:
+            known[path] = not network_drive_offline(path) and os.path.isdir(path)
+        return known[path]
+    return reachable
+
 
 def backup_session_folder(location, astro_dir, session_dir, file_path) -> str | None:
     """The session's folder on its backup drive, None when not found.
@@ -731,12 +947,12 @@ def scan_folder_sizes(db_path: str, entry_ids: list | None = None,
         params.extend(entry_ids)
 
     rows = conn.execute(query, params).fetchall()
+    reachable = _reachable_folders()
+    rows = [r for r in rows if r[2] and reachable(r[2])]     # not a disconnected drive's
     total   = len(rows)
     measured = 0
 
     for done, (eid, session_dir, location, astro_dir, _, file_path) in enumerate(rows, 1):
-        if not location:
-            continue
 
         root = os.path.join(location, astro_dir) if astro_dir else location
         folder = backup_session_folder(location, astro_dir, session_dir, file_path)
@@ -852,13 +1068,14 @@ def get_sessions_with_sizes(db_path: str,
     rows   = [dict(zip(cols, r)) for r in cursor.fetchall()]
     conn.close()
 
+    reachable = _reachable_folders()
     for r in rows:
         # Its drive reachable but the session's folder gone (moved, or put
         # back on another drive - user-seen Oct 2026: an old entry still
         # listed): the drive needs analyzing again
         location = r.get("drive_location")
         r["backup_missing"] = bool(
-            location and os.path.isdir(location)
+            location and reachable(location)
             and backup_session_folder(location, r.get("drive_astro_dir"), r.get("session_dir"), r.get("file_path")) is None
         )
         sz = r.get("folder_size_bytes")
@@ -933,6 +1150,7 @@ def scan_dwarf_session_sizes(db_path: str,
     rows = conn.execute(query, params).fetchall()
     total    = len(rows)
     measured = 0
+    reachable = _reachable_folders()
 
     for done, (eid, session_dir, b_dwarf_id, location, astro_dir, _) in enumerate(rows, 1):
         if not session_dir:
@@ -951,7 +1169,7 @@ def scan_dwarf_session_sizes(db_path: str,
             if row:
                 dwarf_astroDir = row[2] or ""
 
-                if dwarf_astroDir and os.path.isdir(dwarf_astroDir):
+                if dwarf_astroDir and reachable(dwarf_astroDir):
 
                     for candidate in [
                         os.path.join(dwarf_astroDir, session_dir),

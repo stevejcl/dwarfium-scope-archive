@@ -14,8 +14,9 @@ from components.folder_picker import choose_folder
 from api.dwarf_session_ip import pick_ftp_ip
 from api.dwarf_backup_fct_ftp import dwarf_ip_param, ftp_conn, check_ftp_connection, get_ftp_astroDir, list_ftp_subdirectories, ftp_path_exists, download_ftp_tree, ftp_download_file
 from api.dwarf_backup_fct_sftp import asyncssh_sftp_session, async_sftp_upload, sftp_clean_subdir_files
-from api.dwarf_backup_fct import safe_copy2, scan_backup_folder, win_long_path, sync_dwarf_sessions, create_local_dwarf_dir, get_local_dwarf_dir, without_frame_trash
+from api.dwarf_backup_fct import safe_copy2, missing_disk_space, scan_backup_folder, win_long_path, sync_dwarf_sessions, create_local_dwarf_dir, get_local_dwarf_dir, without_frame_trash
 
+from api.drive_access import network_drive_offline, path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from api.archive_paths import RESULT_DIRS
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId
@@ -460,7 +461,7 @@ class TransferApp:
                 else:
                     cali_usb = os.path.join(self.dwarf_astroDir, "CALI_FRAME")
                     legacy_usb = os.path.join(self.dwarf_astroDir, "DWARF_DARK")
-                    sources = [p for p in (cali_usb, legacy_usb) if os.path.isdir(p)] or [cali_usb]
+                    sources = [p for p in (cali_usb, legacy_usb) if path_isdir(p)] or [cali_usb]
                     self.input_src_dir.set_options(sources, value=sources[0])
                     self.src_main_dir = self.dwarf_astroDir if sources != [cali_usb] else cali_usb
                     if len(sources) > 1:
@@ -588,7 +589,7 @@ class TransferApp:
 
     def check_dir_dwarf(self):
         if self.dwarf_astroDir:
-           if os.path.exists(self.dwarf_astroDir):
+           if path_exists(self.dwarf_astroDir):
                self.usb_status_label.text = t("path_detected")
                self.usb_available = True
            else:
@@ -686,7 +687,7 @@ class TransferApp:
 
     def check_status_backup(self):
         if self.backup_path:
-           if os.path.exists(self.backup_path):
+           if path_exists(self.backup_path):
                self.backup_status_label.text = t("path_detected")
            else:
                self.backup_status_label.text = t("path_not_detected")
@@ -841,6 +842,10 @@ class TransferApp:
         if not dest_dir:
             self.progress_label.set_text(t("select_dst_dir"))
             return
+        for folder in (src_dir, dest_dir):
+            if network_drive_offline(folder):
+                ui.notify(t("backup_folder_unreachable", path=folder), type="negative", timeout=8000)
+                return
 
         # Multi-session: if the source dropdown lists several session folders (not the root dir)
         all_src_dirs = list(self.input_src_dir.options) if self.input_src_dir.options else [src_dir]
@@ -898,7 +903,7 @@ class TransferApp:
                 dest_path = dest_dir
 
             # Check if destination path exists
-            if os.path.exists(dest_path):
+            if path_exists(dest_path):
                 await self.confirm_overwrite(dest_path, isFullBackup)
             else:
                 # Launch as background task — user can navigate away
@@ -940,6 +945,7 @@ class TransferApp:
         result_backup = True
         total_copied = 0
         total_files  = 0
+        copied_srcs = []     # the sessions copied in full
 
         for i, single_src in enumerate(all_src_dirs, 1):
             if self.cancel_backup:
@@ -959,9 +965,16 @@ class TransferApp:
             if not result:
                 result_backup = False
                 break
+            copied_srcs.append(single_src)
+
+        cancelled = self.cancel_backup
+        # A failed copy stopped the progress display: the scan is still to come
+        self._start_progress_timer()
 
         # Dark download mode: just a file copy (CALI_FRAME, DWARF_DARK) - no session scan
-        if result_backup and not self.dest_override:
+        # One session failed (disk full): those copied before it are still scanned
+        if copied_srcs and not cancelled and not self.dest_override:
+            self._set_close_warning(True)
             local_Main_Dwarf_dir = create_local_dwarf_dir(self.conn)
             if not local_Main_Dwarf_dir:
                 self._safe_ui(lambda: ui.notify(t("no_error_access"), type="negative"))
@@ -980,17 +993,28 @@ class TransferApp:
                 except Exception:
                     pass
 
-                for i, single_src in enumerate(all_src_dirs, 1):
+                for single_src in copied_srcs:
                     session_name = os.path.basename(os.path.normpath(single_src))
                     single_dest  = os.path.join(dest_dir, session_name)
                     try:
-                        await self.execute_sync_dwarf_sessions(single_src, single_dest, local_Main_Dwarf_dir, False, label, log, spinner)
+                        await self.execute_sync_dwarf_sessions(single_src, single_dest, local_Main_Dwarf_dir, False, label, log, spinner, is_multi=True)
                     except Exception as e:
                         print(f"[Multi sync error] {e}")
                         break
 
-        self._set_progress('done', total_copied, total_files,
-                           current_file=f"✅ {total} sessions transferred")
+        self._start_progress_timer()
+        if result_backup:
+            self._set_progress('done', total_copied, total_files,
+                               current_file=f"✅ {total} sessions transferred")
+        elif cancelled:
+            self._set_progress('cancelled', total_copied, total_files)
+        else:
+            msg = t("sessions_partly_transferred", done=len(copied_srcs), total=total)
+            if self._transfer_error:
+                msg += f" — {self._transfer_error}"
+            self._set_progress('error', total_copied, total_files, error=msg)
+            self._safe_ui(lambda: self.progress_label.set_text(msg))
+            self._notify_failure(msg)
         self._safe_ui(lambda: setattr(self.cancel_btn, 'visible', False))
         self._safe_ui(lambda: setattr(self.StartBackup, 'visible', True))
         self._safe_ui(lambda: setattr(self._running_banner, 'visible', False))
@@ -1002,6 +1026,8 @@ class TransferApp:
     @background_tasks.await_on_shutdown
     async def execute_backup(self, src_dir, dest_path, isFullBackup, is_multi = False):
 
+        self._transfer_error = ""
+        self._in_multi = is_multi     # a failure is then said once, at the end
         list_files = await self.get_files(src_dir, dest_path, isFullBackup)
         total_files = 0
         if list_files:
@@ -1012,6 +1038,25 @@ class TransferApp:
             return True
         else:
             self._safe_ui(lambda: self.progress_label.set_text(t("full_backup_starting", total=total_files) if isFullBackup else t("starting_copy", total=total_files)))
+        # Local drives only: the sizes on the Dwarf (FTP) are not known here
+        short = None
+        if self.transfert_mode_select.value != "FTP":
+            # Repair empties the destination's panels first
+            removed = []
+            if self.mode == "Repair":
+                removed = await run.io_bound(lambda: [f for f in Path(dest_path).glob("*/**/*") if f.is_file()])
+            short = await run.io_bound(missing_disk_space, list_files, dest_path, removed)
+        if short:
+            needed, free = (f"{size / 1024 ** 3:.2f}" for size in short)
+            msg = t("disk_space_short", needed=needed, free=free, path=os.path.basename(os.path.normpath(dest_path)))
+            self._transfer_error = msg
+            self._set_progress('error', 0, total_files, error=msg)
+            self._start_progress_timer()
+            self._safe_ui(lambda: self.progress_label.set_text(msg))
+            self._write_transfer_journal(dest_path, src_dir, result=False)
+            if not is_multi:
+                self._notify_failure(msg)
+            return False
         self._safe_ui(lambda: ui.notify(t("starting")))
 
         if self.mode == "Repair":
@@ -1111,7 +1156,7 @@ class TransferApp:
             except Exception:
                 pass
 
-    async def execute_sync_dwarf_sessions(self, src_dir, dest_path, local_Main_Dwarf_dir, isFullBackup, label, log, spinner):
+    async def execute_sync_dwarf_sessions(self, src_dir, dest_path, local_Main_Dwarf_dir, isFullBackup, label, log, spinner, is_multi=False):
 
         def _ui(fn):
             """Call UI function only if label/spinner exist (page may be gone)."""
@@ -1241,6 +1286,8 @@ class TransferApp:
             prev_copied = totals.get('copied', 0)
             prev_total  = totals.get('total', 0)
             app.storage.general.pop('transfer_copy_totals', None)
+            if is_multi:
+                return     # said once, after the last session
             self._set_progress('done', prev_copied, prev_total,
                                current_file=t("sessions_indexed").format(copied=prev_copied, total=prev_total, dwarf=total_dwarf, backup=total_backup))
 
@@ -1279,9 +1326,29 @@ class TransferApp:
             return None
 
     def _safe_ui(self, fn):
-        """Call a UI-updating lambda safely — swallow errors if page is gone."""
+        """Call a UI-updating lambda safely — swallow errors if page is gone.
+        In the page's context: a background task has none, ui.notify failed
+        there without a word."""
         try:
-            fn()
+            with self.client:
+                fn()
+        except Exception:
+            pass
+
+    def _notify_failure(self, msg):
+        """A failed transfer: the message stays until it is closed."""
+        self._safe_ui(lambda: ui.notify(msg, type="negative", timeout=0, close_button=True, multi_line=True,
+                                         classes="[overflow-wrap:anywhere]"))
+
+    def _start_progress_timer(self):
+        """The progress display on (it stops by itself at the end of a
+        transfer), recreated if a page navigation cancelled it."""
+        try:
+            if self._progress_timer._is_canceled:
+                with self.client:
+                    self._progress_timer = ui.timer(1.0, self._poll_transfer_progress)
+            else:
+                self._progress_timer.activate()
         except Exception:
             pass
 
@@ -1462,7 +1529,7 @@ class TransferApp:
         import json as _json
         from datetime import datetime as _dt
         try:
-            journal_dir = self.backup_path if self.backup_path and os.path.isdir(self.backup_path) else dest_dir
+            journal_dir = self.backup_path if self.backup_path and path_isdir(self.backup_path) else dest_dir
             if not journal_dir or not os.path.isdir(journal_dir):
                 return
             journal_path = os.path.join(journal_dir, "transfer_journal.json")
@@ -1503,7 +1570,7 @@ class TransferApp:
         """Read transfer_journal.json from the backup root and show the last entry."""
         import json as _json
         try:
-            if not self.backup_path or not os.path.isdir(self.backup_path):
+            if not self.backup_path or not path_isdir(self.backup_path):
                 return
             journal_path = os.path.join(self.backup_path, "transfer_journal.json")
             if not os.path.isfile(journal_path):
@@ -1547,7 +1614,7 @@ class TransferApp:
             p = app.storage.general.get('transfer_progress', {}) or {}
 
             # Determine journal directory — always the backup root
-            journal_dir = self.backup_path if self.backup_path and os.path.isdir(self.backup_path) else None
+            journal_dir = self.backup_path if self.backup_path and path_isdir(self.backup_path) else None
             if not journal_dir:
                 if self.mode in ('Archive', 'Darks'):
                     journal_dir = dest_path
@@ -1603,40 +1670,14 @@ class TransferApp:
             print(f"[Transfer] Journal write error: {e}")
 
     def _set_close_warning(self, active: bool):
-        """Warn user about closing during transfer via window title + confirm_close toggle."""
+        """Warn user about closing during transfer via window title + confirm_close
+        toggle (the app's window only: the pages can be left meanwhile)."""
         try:
-            # Toggle pywebview's native confirm_close dialog
-            try:
-                app.native.main_window.confirm_close = active
-            except Exception:
-                pass
-
-            if active:
-                self._safe_ui(lambda: ui.run_javascript("""
-                    window._transferWarning = function(e) {
-                        e.preventDefault();
-                        e.returnValue = 'A transfer is running. If you close now, the transfer will stop.';
-                        return e.returnValue;
-                    };
-                    window.addEventListener('beforeunload', window._transferWarning);
-                """))
-                try:
-                    app.native.main_window.set_title("⚠️ TRANSFER RUNNING — Dwarfium Scope Archive")
-                except Exception:
-                    pass
-            else:
-                self._safe_ui(lambda: ui.run_javascript("""
-                    if (window._transferWarning) {
-                        window.removeEventListener('beforeunload', window._transferWarning);
-                        window._transferWarning = null;
-                    }
-                """))
-                try:
-                    app.native.main_window.set_title("Dwarfium Scope Archive")
-                except Exception:
-                    pass
-        except Exception as e:
-            print(f"[CloseWarning] Error: {e}")
+            app.native.main_window.confirm_close = active
+            app.native.main_window.set_title(
+                "⚠️ TRANSFER RUNNING — Dwarfium Scope Archive" if active else "Dwarfium Scope Archive")
+        except Exception:
+            pass
 
     def _show_bg_progress(self, visible):
         pass  # progress and label are always visible — nothing to toggle
@@ -1706,6 +1747,7 @@ class TransferApp:
             self.StartBackup.visible = True
             self.cancel_btn.visible = False
             self._running_banner.visible = False
+            self._set_close_warning(False)
             # Keep paths in storage for retry — don't clear them
 
     @ui.refreshable
@@ -1796,16 +1838,7 @@ class TransferApp:
         self._set_progress('running', 0, total_files)
         self._show_bg_progress(True)
         # Safely activate timer — recreate it if it was cancelled by a page navigation
-        try:
-            if self._progress_timer._is_canceled:
-                self._progress_timer = ui.timer(1.0, self._poll_transfer_progress)
-            else:
-                self._progress_timer.activate()
-        except Exception:
-            try:
-                self._progress_timer = ui.timer(1.0, self._poll_transfer_progress)
-            except Exception:
-                pass
+        self._start_progress_timer()
         self._safe_ui(lambda: self._set_close_warning(True))
         try:
             total_files = len(all_files)
@@ -1859,9 +1892,10 @@ class TransferApp:
                         errno = getattr(ose, 'errno', None)
                         if winerror == 112 or errno == 28:  # 28 = ENOSPC (Linux)
                             msg = t("disk_full_msg").format(verified=verified_files, total=total_files)
-                            self._safe_ui(lambda m=msg: self.notify_me.refresh(m))
-                            self._safe_ui(lambda m=msg: ui.notify(m, type="negative", timeout=0))
-                            self._set_progress('error', verified_files, total_files, error="Disk full")
+                            self._transfer_error = msg
+                            if not self._in_multi:
+                                self._notify_failure(msg)
+                            self._set_progress('error', verified_files, total_files, error=msg)
                             result = False
                             break
                         # on rattache le nom du fichier avant de relancer, sinon il disparaît du traceback
@@ -1891,7 +1925,7 @@ class TransferApp:
                     # Save copy totals separately — scanning status will overwrite copied/total
                     app.storage.general['transfer_copy_totals'] = {'copied': verified_files, 'total': total_files}
                 result = True
-            else:
+            elif not self._transfer_error:     # else its reason is already shown
                 self._safe_ui(lambda: self.notify_me.refresh(t("backup_incomplete")))
                 self._set_progress('error', verified_files, total_files, error="Verification failure")
 
@@ -1905,7 +1939,9 @@ class TransferApp:
                 error_msg = f"Disk full: {os.path.basename(src_file)}"
             else:
                 error_msg = f"{os.path.basename(src_file)}: {e}"
-            self._safe_ui(lambda: self.notify_me.refresh(f"❌ {error_msg}"))
+            self._transfer_error = error_msg
+            if not self._in_multi:
+                self._notify_failure(f"❌ {error_msg}")
             self._set_progress('error', verified_files, total_files, error=error_msg)
             traceback.print_exc()
             self._safe_ui(lambda: setattr(progress_bar, "value", 0.0))

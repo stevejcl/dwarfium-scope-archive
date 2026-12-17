@@ -2,6 +2,7 @@
 
 import os
 from urllib.parse import quote
+from api.drive_access import path_isfile
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 # Encoding changed to UTF-8
@@ -18,7 +19,7 @@ def build_preview_url(file_path: str) -> str:
     mtime=""
     if BASE_FOLDER is not None:
         full_path = os.path.abspath(os.path.join(BASE_FOLDER, file_path.replace("\\", "/")))
-        if os.path.exists(full_path) and os.path.isfile(full_path):
+        if path_isfile(full_path):
             mtime = int(os.path.getmtime(full_path))
     #print (f"build_preview_url: {file_path}")
     if mtime:
@@ -36,7 +37,7 @@ def serve_preview(file_path: str):
     if not full_path.startswith(os.path.abspath(BASE_FOLDER)):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    if os.path.exists(full_path) and os.path.isfile(full_path):
+    if path_isfile(full_path):
         return FileResponse(full_path)
     else:
         raise HTTPException(status_code=404, detail="File not found")

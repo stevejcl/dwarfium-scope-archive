@@ -62,7 +62,7 @@ def main():
 
         close_db(conn)
         print(f"🔍 Scanning: {args.folder}")
-        total, deleted = scan_backup_folder(args.db, args.folder, None, dwarf_id, backup_drive_id)
+        total, deleted, _ = scan_backup_folder(args.db, args.folder, None, dwarf_id, backup_drive_id)
         if deleted and deleted > 1:
             print(f"✅ Scan complete! {total} FITS file(s) indexed, {deleted} file is not more present.")
         elif deleted == 1:

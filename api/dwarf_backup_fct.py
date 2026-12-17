@@ -32,6 +32,7 @@ import astropy.units as u
 
 from api.dso_catalog_files import CATALOG_FILE, load_catalog_entries, latest_mtime
 from api.archive_paths import RESULT_DIRS
+from api.drive_access import network_drive_offline
 SKY_CATALOG_FILE = os.path.join("db","dso_sky_search_catalog.json")
 UNKNOWN = "unknown"
 MOSAIC_UNKNOWN = "mosaic_unknown"
@@ -115,16 +116,32 @@ def compute_md5(filepath, chunk_size=1024 * 64):  # 64 KB default
     return hash_md5.hexdigest()
 
 def files_are_different(src, dst, check_md5=False):
+    """check_md5: the content is compared even when size and date are the same.
+
+    The date alone doesn't make a file different: USB drives (FAT/exFAT) show
+    it one hour off across the summer time change, and a file received by FTP
+    has the date of its download."""
+    name = os.path.basename(str(src))
     if not os.path.exists(dst):
-        safe_print("files_are_different 1")
+        safe_print(f"{name}: not there yet")
         return True
     if os.path.getsize(src) != os.path.getsize(dst):
-        safe_print("files_are_different 2")
+        safe_print(f"{name}: different size")
         return True
-    if int(os.path.getmtime(src)) != int(os.path.getmtime(dst)):
-        safe_print("files_are_different 3")
+    src_stat = os.stat(src)
+    shift = abs(src_stat.st_mtime - os.path.getmtime(dst))
+    # FAT dates are rounded to 2 seconds
+    same_date = shift <= 2 or abs(shift - 3600) <= 2
+    if same_date and not check_md5:
+        return False
+    if compute_md5(src) != compute_md5(dst):
+        safe_print(f"{name}: different content")
         return True
-    if check_md5 and compute_md5(src) != compute_md5(dst): return True
+    if not same_date:
+        try:
+            os.utime(dst, ns=(src_stat.st_atime_ns, src_stat.st_mtime_ns))   # not compared again next time
+        except OSError:
+            pass
     return False
 
 def get_directory_size(directory_path: str) -> int:
@@ -180,7 +197,7 @@ def get_disk_space_info(path: str) -> dict:
         "total_str": "—", "used_str": "—", "free_str": "—",
         "warning": False, "critical": False,
     }
-    if not path or not os.path.exists(path):
+    if not path or network_drive_offline(path) or not os.path.exists(path):
         return result
     try:
         usage = shutil.disk_usage(path)
@@ -327,6 +344,31 @@ def _err_path(p):
     return p.with_stem(p.stem + "_err") if p else None
 
 # --- Main safe copy ---
+def missing_disk_space(files, dest_path, removed=()):
+    """(needed, free) in bytes when the (source, destination) files don't fit
+    on dest_path's volume, else None - also when it can't be known. A file that
+    replaces another one only counts for the difference; removed: the files
+    deleted there before the copy."""
+    folder = os.path.abspath(dest_path)
+    while not os.path.isdir(folder):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+    try:
+        needed = sum(os.path.getsize(src_file) for src_file, _ in files)
+        freed = {os.path.normcase(str(path)): path for path in [*removed, *(dst for _, dst in files)]}
+        for path in freed.values():
+            try:
+                needed -= os.path.getsize(path)
+            except OSError:
+                pass   # not there yet
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        return None
+    return (needed, free) if needed > free else None
+
+
 def safe_copy2(
     src_file: str,
     dst_file: str,
@@ -408,7 +450,9 @@ def get_effective_parent(path):
         return os.path.basename(os.path.dirname(os.path.dirname(path)))
     return parent
 
-def get_Backup_fullpath (conn, location, subdir, filename, dwarf_id = None):
+def get_Backup_fullpath (conn, location, subdir, filename, dwarf_id = None, skip_offline = False):
+    """skip_offline: a network drive that doesn't answer is not waited for (about
+    20 s in Windows) - the local copy if there is one, else ""."""
     full_path = ""
     if location:
         full_path = location
@@ -421,11 +465,15 @@ def get_Backup_fullpath (conn, location, subdir, filename, dwarf_id = None):
     else:
         full_path = filename
 
+    offline = skip_offline and network_drive_offline(full_path)
+    if offline and not dwarf_id:
+        return ""
+
     # use local_copy if not connected
-    if not os.path.isdir(os.path.dirname(full_path)) and dwarf_id:
+    if (offline or not os.path.isdir(os.path.dirname(full_path))) and dwarf_id:
         local_Dwarf_dir = get_local_dwarf_dir(conn, dwarf_id)
         test_path = os.path.join(local_Dwarf_dir, filename)
-        full_path = test_path if os.path.isdir(os.path.dirname(test_path)) else full_path
+        full_path = test_path if os.path.isdir(os.path.dirname(test_path)) else ("" if offline else full_path)
 
     return full_path
 
@@ -1583,8 +1631,8 @@ def get_session_detail(conn, row, dwarf_id):
         label_text = label_text + f"{info_stack} {t('with_label')} 🔭 {dwarf_name}{lens} 📅 {session_date} ⚙️ Exp {exp}, {t('gain_label')} {gain}, {astro_filter} 📊 Stacks {stacks}\n"
         label_text = label_text + f" RA: {hours_to_hms(right_ascencion)} | Dec: {deg_to_dms(declination)}\n"
 
-        full_path = get_Backup_fullpath (conn, backup_path, "", file_path, dwarf_id)
-        astro_files = check_files(full_path)
+        full_path = get_Backup_fullpath (conn, backup_path, "", file_path, dwarf_id, skip_offline=True)
+        astro_files = check_files(full_path) if full_path else {}   # "": its drive doesn't answer
 
         # get exposure for Restacked session
         exposure_time = format_seconds_hms(exp_value * stacks)
@@ -1947,13 +1995,14 @@ def count_session_fits_files(directory):
 
 
 def scan_backup_folder(db_name, backup_root, astronomy_dir, dwarf_id, backup_drive_id = None, session_dir_path = None, log=None, progress_callback=None):
+    no_result = 0, 0, {"rebuilt": 0, "skipped": 0, "errors": 0}
     if not db_name:
         print_log(f"❌ database name can not be empty!",log)
-        return 0,0
+        return no_result
     conn = connect_db(db_name)
     if not conn:
         print_log(f"❌ {db_name} database couldn't be opened!",log)
-        return 0,0
+        return no_result
 
     refresh_dso_catalog(conn, log)
 
@@ -1962,13 +2011,14 @@ def scan_backup_folder(db_name, backup_root, astronomy_dir, dwarf_id, backup_dri
     else:
         data_root = backup_root
 
-    if not data_root or not os.path.exists(data_root):
+    if not data_root or network_drive_offline(data_root) or not os.path.exists(data_root):
         if data_root:
             if astronomy_dir:
                 print_log(f"❌ {astronomy_dir} folder not found in {backup_root} or not available",log)
             else:
                 print_log(f"❌ {backup_root} folder not found or not available",log)
-        return 0,0
+        close_db(conn)
+        return no_result
 
     # Scan only one session dir
     session_dir_main_dir = None

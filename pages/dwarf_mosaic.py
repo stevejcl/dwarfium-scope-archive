@@ -9,7 +9,7 @@ import traceback
 import asyncio
 from pathlib import Path
 from components.menu import menu
-from api.dwarf_backup_fct import get_local_dwarf_dir, print_log, win_long_path, get_session_detail, safe_copy2
+from api.dwarf_backup_fct import get_local_dwarf_dir, print_log, win_long_path, get_session_detail, safe_copy2, missing_disk_space
 from api.dwarf_backup_fct_mosaic import repair_mosaic_session, merge_mosaic, safe_progress
 from api.dwarf_mosaic_check import (
     read_shots_info,
@@ -20,6 +20,7 @@ from api.dwarf_mosaic_check import (
     get_thumbnail_path,
     orientation_confidence_label,
 )
+from api.drive_access import path_exists, path_isdir
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId, get_backupDrive_detail, get_sessions_dwarf, get_sessions_backup, get_session_dwarf_details, get_session_backup_details
@@ -442,7 +443,7 @@ class MosaicApp(DbPageMixin):
         if selected_name in self.backup_data:
             self.BackupId, self.backup_location, self.backup_astrodir = self.backup_data[selected_name]
             self.backup_path = os.path.join(self.backup_location, self.backup_astrodir)
-            if os.path.exists(self.backup_path):
+            if path_exists(self.backup_path):
                 self.backup_status_label.text = t("path_detected")
                 if self.usb_status_label.text != t("path_detected") and self.primary_source_toggle.value == "Dwarf": 
                     self.primary_source_toggle.value = "Backup"
@@ -496,7 +497,7 @@ class MosaicApp(DbPageMixin):
         request = self.repair_request
         if not request or self.mode != "Repair" or self.DwarfId != self.DwarfId_Init:
             return
-        if not self.dwarf_astroDir or not os.path.isdir(self.dwarf_astroDir):
+        if not self.dwarf_astroDir or not path_isdir(self.dwarf_astroDir):
             ui.notify(t("session_repair_dwarf_not_reachable"), type="warning", multi_line=True)
             return
         self.repair_request = None
@@ -541,7 +542,7 @@ class MosaicApp(DbPageMixin):
 
     def check_dir_dwarf(self):
         if self.dwarf_astroDir:
-            if os.path.exists(self.dwarf_astroDir):
+            if path_exists(self.dwarf_astroDir):
                 self.usb_status_label.text = t("path_detected")
             else:
                 self.usb_status_label.text = t("path_not_detected")
@@ -768,6 +769,24 @@ class MosaicApp(DbPageMixin):
     def notify_me(self, msg: str | None, type: str = "info") -> None:
         if msg:
             ui.notify(msg, type=type)
+
+    def _set_cursor(self, cursor: str) -> None:
+        """Not awaited: a page too busy to answer within a second (large
+        images after a long merge) stopped the process before its end."""
+        try:
+            self.client.run_javascript(f"document.body.style.cursor='{cursor}'")
+        except Exception:
+            pass   # the page is gone
+
+    def _notify_failure(self, msg: str) -> None:
+        """A failure: the message stays until it is closed, also when the
+        process ends while nobody looks."""
+        try:
+            with self.client:
+                ui.notify(msg, type="negative", timeout=0, close_button=True, multi_line=True,
+                          classes="[overflow-wrap:anywhere]")
+        except Exception:
+            pass   # the page is gone
 
     def cancel(self):
         self.cancel_btn.text = "Cancelling"
@@ -1055,7 +1074,7 @@ class MosaicApp(DbPageMixin):
         except Exception as e:
             traceback.print_exc()
             self.progress_label.set_text(t("session_repair_failed", error=e))
-            self.notify_me.refresh(t("session_repair_failed", error=e), type="negative")
+            self._notify_failure(t("session_repair_failed", error=e))
             return
         self.progress.value = 100
         update_dwarf_session_error_repaired(self.conn, self.DwarfId, os.path.basename(os.path.normpath(failed_dir)),
@@ -1069,12 +1088,22 @@ class MosaicApp(DbPageMixin):
         """Core repair/merge logic, called both on first run and on Redo."""
         work_primary = os.path.join(output, primary_name)
 
+        # Before anything is removed or copied
+        short = await run.io_bound(self._missing_work_space, self.mode, primary, secondary, work_primary,
+                                   self.copy_intermediate_files.value, ignore_copy)
+        if short:
+            msg = self._space_message(short, output)
+            self.progress_label.set_text(msg)
+            print_log(f"❌ {msg}", self.log_ui)
+            self._notify_failure(msg)
+            return
+
         self.cancel_process.clear()
         self.cancel_btn.text = "❌ Cancel"
         self.cancel_btn.visible = True
         self.action_button.visible = False
         self.image_ui.set_source("")
-        await self.client.run_javascript("document.body.style.cursor='wait'")
+        self._set_cursor('wait')
         self.log_ui.clear()
         self.progress.value = 0
         self.progress_label.set_text(t("mosaic_copying"))
@@ -1113,15 +1142,14 @@ class MosaicApp(DbPageMixin):
                     self.progress.value = 20
                     print_log("✅ Copy Primary skipped.", self.log_ui)
             except Exception as e:
-                error = str(e)
-                self.notify_me.refresh(t("mosaic_copy_failed_notify").format(e=e), type="negative")
+                error = self._error_text(e)
+                self._notify_failure(t("mosaic_copy_failed_notify").format(e=error))
                 traceback.print_exc()
                 self.progress_label.set_text(t("mosaic_copy_failed"))
                 self.cancel_btn.visible = False
                 self.action_button.visible = True
-                self.repair_mgr.update_action_status(self._current_entry_id, "failed", error=str(e))
-                if self.client:
-                    await self.client.run_javascript("document.body.style.cursor='default'")
+                self.repair_mgr.update_action_status(self._current_entry_id, "failed", error=error)
+                self._set_cursor('default')
                 return
         else:
             result = None
@@ -1138,16 +1166,15 @@ class MosaicApp(DbPageMixin):
                     #result = await merge_mosaic(secondary, work_primary, self.copy_intermediate_files.value, self.log_ui, self.progress, self.cancel_process, panel_paths_b=self._merge_panel_paths_b)
                     result = await self.create_and_show_panorama(secondary, work_primary )
             except Exception as e:
-                error = str(e)
-                self.notify_me.refresh(t("mosaic_error_notify").format(e=e), type="negative")
+                error = self._error_text(e)
+                self._notify_failure(t("mosaic_error_notify").format(e=error))
                 traceback.print_exc()
         else:
             result = None
 
         self.cancel_btn.visible = False
         self.action_button.visible = True
-        if self.client:
-            await self.client.run_javascript("document.body.style.cursor='default'")
+        self._set_cursor('default')
 
         if result and Path(result).exists():
             self.progress.value = 100
@@ -1197,28 +1224,37 @@ class MosaicApp(DbPageMixin):
                     for zip_src in _glob.glob(os.path.join(work_primary, "stacked-16_*.zip")):
                         files_to_copy.append((zip_src, os.path.join(secondary, os.path.basename(zip_src))))
 
-                    copied = 0
-                    for src, dst in files_to_copy:
-                        try:
-                            result_copy = safe_copy2(src, dst)
-                            if not result_copy:
-                                raise Exception(f"Copy failed without exception: {src}")
-                            copied += 1
-                        except Exception as e:
-                            print_log(f"⚠️ Could not copy {os.path.basename(src)} to Session_Error: {e}", self.log_ui)
-                    print_log(f"✅ {copied}/{len(files_to_copy)} file(s) copied to repaired session: {secondary_name_repair}", self.log_ui)
-                    if (copied > 0 and copied == len(files_to_copy)) :
-                        done_transfer_dwarf = True
-                    # Update DwarfSessionsError status to REPAIRED
-                    from api.dwarf_backup_db_api import update_dwarf_session_error_repaired
-                    update_dwarf_session_error_repaired(self.conn, self.DwarfId, secondary_name_repair, primary_name)
-                    print_log(f"✅ DwarfSessionsError status updated to REPAIRED for {secondary_name_repair}", self.log_ui)
-                    self.refresh_error_sessions()
-                    
+                    copied, copy_error = 0, ""
+                    short = await run.io_bound(missing_disk_space, files_to_copy, secondary)
+                    if short:
+                        copy_error = self._space_message(short, secondary_name_repair)
+                    else:
+                        for src, dst in files_to_copy:
+                            try:
+                                result_copy = await run.io_bound(safe_copy2, src, dst)
+                                if not result_copy:
+                                    raise Exception(f"Copy failed without exception: {src}")
+                                copied += 1
+                            except Exception as e:
+                                copy_error = f"{os.path.basename(src)}: {e}"
+                                print_log(f"⚠️ Could not copy {os.path.basename(src)} to Session_Error: {e}", self.log_ui)
+                    if copied == len(files_to_copy):
+                        print_log(f"✅ {copied}/{len(files_to_copy)} file(s) copied to repaired session: {secondary_name_repair}", self.log_ui)
+                        done_transfer_dwarf = copied > 0
+                        # Update DwarfSessionsError status to REPAIRED
+                        from api.dwarf_backup_db_api import update_dwarf_session_error_repaired
+                        update_dwarf_session_error_repaired(self.conn, self.DwarfId, secondary_name_repair, primary_name)
+                        print_log(f"✅ DwarfSessionsError status updated to REPAIRED for {secondary_name_repair}", self.log_ui)
+                        self.refresh_error_sessions()
+                    else:
+                        # Still in error: its result is not (all) on the Dwarf
+                        msg = t("mosaic_dwarf_copy_failed", copied=copied, total=len(files_to_copy), error=copy_error)
+                        print_log(f"❌ {msg}", self.log_ui)
+                        self.progress_label.set_text(f"❌ {msg}")
+                        self._notify_failure(msg)
+
                 else:
                     print_log(f"⚠️ Secondary session path not found on Dwarf — missing files not copied: {secondary}", self.log_ui)
-
-                    await self._offer_copy_after_process(entry)
 
             elif self.mode == "Merge":
                 # repairInfo.json in work_primary → type=MERGE so the Dwarf scan
@@ -1262,8 +1298,9 @@ class MosaicApp(DbPageMixin):
         else:
             status = "failed" if error else "partial"
             self.repair_mgr.update_action_status(self._current_entry_id, status, error=error)
-            self.progress_label.set_text(t("mosaic_failed_cancelled"))
-            self.notify_me.refresh(t("mosaic_no_result_produced"), type="warning")
+            self.progress_label.set_text(f"❌ {error}" if error else t("mosaic_failed_cancelled"))
+            if not error:     # else its reason is already shown
+                self.notify_me.refresh(t("mosaic_no_result_produced"), type="warning")
 
     # ------------------------------------------------------------------ #
     #  POST-PROCESS DIALOGS                                                #
@@ -1302,9 +1339,6 @@ class MosaicApp(DbPageMixin):
 
         # ── Backup before merge ─────────────────────────────────────────────
         backed_up = await backup_merge_files(work_primary)
-        if backed_up is None:
-            ui.notify(t("merge_aborted"), type="negative")
-            return None
 
         # Collect before/after pairs for comparison:
         # { "root": (backup_jpg, work_jpg),
@@ -1349,7 +1383,7 @@ class MosaicApp(DbPageMixin):
             # --- Error dialog ---
             with ui.dialog().props('persistent') as error_dialog, ui.card().classes("p-6 gap-4 w-full max-w-2xl"):
                 ui.label(t("stitching_failed")).classes("text-xl font-bold text-red-500")
-                error_message = ui.label("").classes("text-sm text-gray-300 whitespace-pre-wrap")
+                error_message = ui.label("").classes("text-sm text-gray-800 whitespace-pre-wrap")
                 with ui.row().classes("justify-end gap-2 mt-4 w-full"):
                     def on_error_params():
                         self.open_stitch_params()
@@ -1448,7 +1482,7 @@ class MosaicApp(DbPageMixin):
 
         except Exception as ex:
             progress_dialog.close()
-            error_message.text = str(ex)
+            error_message.text = self._error_text(ex)
             error_dialog.open()
             return None
 
@@ -1476,6 +1510,52 @@ class MosaicApp(DbPageMixin):
             await asyncio.sleep(0.2)
 
         return result_path if accepted else None       
+
+    @staticmethod
+    def _error_text(e: Exception) -> str:
+        if isinstance(e, OSError) and (e.errno == 28 or getattr(e, "winerror", None) == 112):
+            return t("disk_full", file=os.path.basename(str(e.filename2 or e.filename or "")))
+        return str(e)
+
+    @staticmethod
+    def _space_message(short: tuple[int, int], folder: str) -> str:
+        needed, free = (f"{size / 1024 ** 3:.2f}" for size in short)
+        return t("disk_space_short", needed=needed, free=free, path=folder)
+
+    @staticmethod
+    def _missing_work_space(mode: str, primary: str, secondary: str, work_primary: str,
+                            copy_intermediate_files: bool, ignore_copy: bool) -> tuple[int, int] | None:
+        """missing_disk_space() of the work directory for a Repair or a Merge:
+        the primary session's copy (an earlier one is removed first), the
+        secondary's images put into it, and the rebuilt panorama - about the size
+        of the panels' PNG."""
+        work = Path(win_long_path(work_primary))
+        src_path, other_path = Path(win_long_path(primary)), Path(win_long_path(secondary))
+        files = []
+        try:
+            for f in src_path.rglob("*"):
+                if not f.is_file():
+                    continue
+                stacked = f.name.lower().startswith("stacked-16")
+                rel = f.relative_to(src_path)
+                if not ignore_copy:
+                    if mode == "Repair":
+                        copied = len(rel.parts) == 1 or (len(rel.parts) == 2 and stacked)
+                    else:     # as _copy_all_session()
+                        copied = copy_intermediate_files or not (
+                            (f.suffix.lower() == ".fits" and not stacked)
+                            or (f.suffix.lower() == ".jpg" and f.parent.name.lower() == "thumbnail"))
+                    if copied:
+                        files.append((str(f), str(work / rel)))
+                if stacked and f.suffix.lower() == ".png":
+                    files.append((str(f), str(work / "rebuilt" / rel)))
+            if mode == "Repair" or copy_intermediate_files:
+                files += [(str(f), str(work / f.relative_to(other_path))) for f in other_path.glob("*/*.fits")
+                          if not f.name.startswith("stacked-16")]
+            removed = [] if ignore_copy else [str(f) for f in work.rglob("*") if f.is_file()]
+        except OSError:
+            return None     # the copy itself will say what is wrong
+        return missing_disk_space(files, work_primary, removed)
 
     @staticmethod
     def _copy_session(src: str, dest: str, log=None, progress_cb=None) -> None:
@@ -1561,7 +1641,11 @@ class MosaicApp(DbPageMixin):
 
         # copytree with custom copy function to track progress
         def copy_with_progress(src_f, dst_f):
-            result_copy = safe_copy2(src_f, dst_f)
+            try:
+                result_copy = safe_copy2(src_f, dst_f)
+            except OSError as e:
+                # copytree goes on after an OSError (disk full...): stopped here
+                raise RuntimeError(MosaicApp._error_text(e)) from e
             if not result_copy:
                 raise Exception(f"Copy failed without exception: {src_f}")
             nonlocal done
