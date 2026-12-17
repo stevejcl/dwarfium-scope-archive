@@ -110,6 +110,8 @@ class TransferApp(DbPageMixin):
             devices = get_mtp_devices(self.conn)
             progress_bar = ui.circular_progress(max=100)
             self.notification_label = ui.label(t("idle"))
+            self.stay_label = ui.label(t("mtp_stay_on_page")).classes("text-orange-700 font-bold text-center")
+            self.stay_label.set_visibility(False)
 
             for device in devices:
                 is_visible = False
@@ -255,6 +257,7 @@ class TransferApp(DbPageMixin):
 
         try:
             progress_bar.value = 0
+            self.stay_label.set_visibility(True)
             self.notification_label.set_text(t("status_checking"))
             task = asyncio.ensure_future(run.io_bound(
                 self.mtp.copy_session, device_id, subdir_name, destination,
@@ -279,6 +282,7 @@ class TransferApp(DbPageMixin):
             return
         finally:
             self.copying = False
+            self.stay_label.set_visibility(False)
 
         if not total:
             progress_label.set_text(t("no_files_to_copy"))

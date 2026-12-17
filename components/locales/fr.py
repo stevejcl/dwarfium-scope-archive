@@ -338,6 +338,7 @@ TRANSLATIONS: dict[str, str] = {
     "mtp_copy_done":                "{total} fichiers copiés et vérifiés.",
     "mtp_file_not_received":        "{file} n'a pas été reçu en entier : le Dwarf est-il toujours connecté ?",
     "mtp_session_unreachable":      "Session inaccessible sur le Dwarf : vérifiez qu'il est connecté en mode MTP.",
+    "mtp_stay_on_page":             "⚠️ Copie en cours : restez sur cette page jusqu'à la fin, sinon sa progression et son résultat ne s'affichent plus.",
     "mtp_dest_folder":              "Un autre dossier",
     "mtp_drive_other_dwarf":        "{drive} est le disque de sauvegarde de {dwarf}, pas de ce Dwarf.",
     "mtp_session_registered":       "La session est enregistrée sur {drive}.",

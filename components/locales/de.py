@@ -339,6 +339,7 @@ TRANSLATIONS: dict[str, str] = {
     "mtp_copy_done":                "{total} files copied and checked.",  # TODO
     "mtp_file_not_received":        "{file} was not received completely: is the Dwarf still connected?",  # TODO
     "mtp_session_unreachable":      "The session can't be reached on the Dwarf: check that it is connected in MTP mode.",  # TODO
+    "mtp_stay_on_page":             "⚠️ Copy in progress: stay on this page until it ends, otherwise its progress and result are no longer shown.",  # TODO
     "mtp_dest_folder":              "Another folder",  # TODO
     "mtp_drive_other_dwarf":        "{drive} is the backup drive of {dwarf}, not of this Dwarf.",  # TODO
     "mtp_session_registered":       "The session is registered on {drive}.",  # TODO
