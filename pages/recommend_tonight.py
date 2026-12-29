@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -357,6 +358,7 @@ def get_mosaic_projects_with_panels(conn, catalog, catalog_sorted, catalog_decs)
 
 _ts = None
 _eph = None
+_skyfield_lock = threading.Lock()
 
 # Same "db" folder as DB_NAME / CATALOG_FILE / SKY_CATALOG_FILE — keeps the
 # ephemeris cached next to the rest of the app data instead of wherever the
@@ -368,19 +370,24 @@ EPHEMERIS_FILE = "de421.bsp"
 
 def _get_skyfield_context():
     global _ts, _eph
-    if _ts is None:
-        from skyfield.api import Loader
+    # The lock: a page asking while another one downloads the ephemeris waits
+    # for it, instead of downloading it too
+    with _skyfield_lock:
+        # Tested on _eph, set last: after a failed download, the next call
+        # tries again
+        if _eph is None:
+            from skyfield.api import Loader
 
-        os.makedirs(EPHEMERIS_DIR, exist_ok=True)
-        loader = Loader(EPHEMERIS_DIR)
-        _ts = loader.timescale()
-        try:
-            _eph = loader(EPHEMERIS_FILE)
-        except Exception as e:
-            # No cached copy and no network (e.g. at a dark-sky site with no
-            # signal): surface a clear error instead of a raw urllib traceback.
-            raise RuntimeError(t("tonight_ephemeris_unavailable")) from e
-    return _ts, _eph
+            os.makedirs(EPHEMERIS_DIR, exist_ok=True)
+            loader = Loader(EPHEMERIS_DIR)
+            _ts = loader.timescale()
+            try:
+                _eph = loader(EPHEMERIS_FILE)
+            except Exception as e:
+                # No cached copy and no network (e.g. at a dark-sky site with no
+                # signal): surface a clear error instead of a raw urllib traceback.
+                raise RuntimeError(t("tonight_ephemeris_unavailable")) from e
+        return _ts, _eph
 
 
 def astro_twilight_window(observer, target_date: date, zone=None):

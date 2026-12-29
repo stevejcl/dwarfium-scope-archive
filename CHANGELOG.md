@@ -1,5 +1,10 @@
 # Changelog
 
+## [V3.4.10] - 2026-12-29
+
+### Fixed
+- What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
+
 ## [V3.4.9] - 2026-12-16
 
 ### Added
