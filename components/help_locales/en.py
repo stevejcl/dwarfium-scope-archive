@@ -729,7 +729,8 @@ fields that are stitched together into a single wide-field image.
 A mosaic planned tile by tile (Astro Dwarf Session's Milky Way planner: "MW Tile R1C1", "MW Tile R1C2"...)
 gives one session per tile. Choose the **{t:backup_drive}**: **{t:wcs_mosaic_found}** lists its mosaics - the
 sessions whose names have R<row>C<col>, grouped by name and night (newest first) - or **{t:wcs_mosaic_add_folder}**
-takes the FITS of a folder (its own, and the stacked FITS of its subfolders). Untick the tiles to leave out, then
+takes the FITS of a folder (its own, and the stacked FITS of its subfolders). Untick the tiles to leave out (those of
+the planner's foreground pass, marked "Decor", are not ticked by default), then
 **{t:wcs_mosaic_run}**:
 - each tile goes where its sky is: its WCS (in its header, else in a `.wcs` file next to it), else it is plate
   solved - first on the app's own catalogue of bright stars, near the pointing the Dwarf records (offline, a few

@@ -735,7 +735,8 @@ Une mosaïque planifiée tuile par tuile (le Milky Way planner d'Astro Dwarf Ses
 « MW Tile R1C2 »...) donne une session par tuile. Choisissez le **{t:backup_drive}** : **{t:wcs_mosaic_found}**
 liste ses mosaïques - les sessions dont le nom contient R<rangée>C<colonne>, regroupées par nom et par nuit (la
 plus récente en premier) - ou **{t:wcs_mosaic_add_folder}** prend les FITS d'un dossier (les siens, et les FITS
-empilés de ses sous-dossiers). Décochez les tuiles à écarter, puis **{t:wcs_mosaic_run}** :
+empilés de ses sous-dossiers). Décochez les tuiles à écarter (celles du
+passage pour l'avant-plan du planner, marquées « Decor », ne sont pas cochées par défaut), puis **{t:wcs_mosaic_run}** :
 - chaque tuile est placée là où est son ciel : son WCS (dans son en-tête, sinon dans un fichier `.wcs` à côté),
   sinon elle est résolue - d'abord sur le catalogue d'étoiles brillantes de l'application, près du pointage noté
   par le Dwarf (hors ligne, quelques dizaines de secondes, fait pour ces grands champs), puis par ASTAP,

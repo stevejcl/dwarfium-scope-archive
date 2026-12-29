@@ -37,6 +37,8 @@ from components.i18n import t
 from components.folder_picker import on_this_pc
 
 TILE_RE = re.compile(r"^(?P<prefix>.*?)[\s_-]*R(?P<row>\d+)[\s_-]*C(?P<col>\d+)(?:\b|_|$)", re.IGNORECASE)
+# what follows R<row>C<col> on the planner's foreground pass ("MW Tile R1C1 Decor")
+DECOR_RE = re.compile(r"R\d+[\s_-]*C\d+[\s_-]*Decor(?:\b|_|$)", re.IGNORECASE)
 NIGHT_HOURS = 18            # a gap longer than this between tiles: another night
 from api.archive_paths import WCS_MOSAIC_DIR as OUTPUT_DIR
 FITS_GLOBS = ("*.fits", "*.fit", "*.fts")
@@ -57,6 +59,17 @@ def tile_key(*names) -> tuple[str, int, int] | None:
                 prefix = re.sub(r"^([\d\s:.-]+|dwarf raw( wide| tele)?\b|restacked\b|stacked-\d+\b)+", "", prefix).strip()
                 return prefix, int(m.group("row")), int(m.group("col"))
     return None
+
+
+def is_decor(*names) -> bool:
+    """True for a tile of the planner's foreground pass (short exposures, for
+    the trees and the roof): listed, but not ticked - it isn't meant for the
+    sky's mosaic (issue 219: a mosaic of the foreground, to come)."""
+    return any(DECOR_RE.search(str(name)) for name in names if name)
+
+
+def _label(row, col, decor) -> str:
+    return f"R{row}C{col}" + (" Decor" if decor else "")
 
 
 def _when(value):
@@ -84,7 +97,7 @@ def _stacked_fits(location, stacked_rel, file_rel):
 
 def drive_tiles(conn, backup_drive_id) -> list[dict]:
     """The mosaic tiles among the drive's sessions: {entry_id, prefix, row,
-    col, label, date, session, fits}, sorted by prefix then date."""
+    col, decor, label, date, session, fits}, sorted by prefix then date."""
     rows = get_drive_sessions_for_mosaic(conn, backup_drive_id)
     tiles = []
     for entry_id, date, session_dir, target, stacked_rel, file_rel, location in rows:
@@ -93,8 +106,10 @@ def drive_tiles(conn, backup_drive_id) -> list[dict]:
             continue
         m = TILE_RE.search(str(target or "").replace("_", " "))
         title = m.group("prefix").strip(" -") if m and m.group("prefix").strip(" -") else k[0]
+        decor = is_decor(target, os.path.basename(str(session_dir or "").rstrip("/\\")))
         tiles.append({
-            "entry_id": entry_id, "prefix": k[0], "title": title, "row": k[1], "col": k[2], "label": f"R{k[1]}C{k[2]}",
+            "entry_id": entry_id, "prefix": k[0], "title": title, "row": k[1], "col": k[2],
+            "decor": decor, "label": _label(k[1], k[2], decor),
             "date": str(date or "")[:16], "session": os.path.basename(str(session_dir or "")),
             "fits": _stacked_fits(location, stacked_rel, file_rel),
         })
@@ -131,8 +146,9 @@ def folder_tiles(folder) -> list[dict]:
     tiles = []
     for f in found:
         k = tile_key(f.stem, f.parent.name)
+        decor = is_decor(f.stem, f.parent.name)
         tiles.append({"entry_id": str(f), "prefix": k[0] if k else "", "row": k[1] if k else 0,
-                      "col": k[2] if k else 0, "label": f"R{k[1]}C{k[2]}" if k else "", "date": "",
+                      "col": k[2] if k else 0, "decor": decor, "label": _label(k[1], k[2], decor) if k else "", "date": "",
                       "session": f.parent.name if f.parent != base else f.name, "fits": str(f)})
     return tiles
 
@@ -339,7 +355,7 @@ class MilkyWayPanel:
                 text = "  ·  ".join(x for x in (d["label"], d["date"], d["session"]) if x)
                 if not d["fits"]:
                     text += f"  ·  {t('wcs_mosaic_no_fits')}"
-                box = ui.checkbox(text, value=bool(d["fits"])).props("dense")
+                box = ui.checkbox(text, value=bool(d["fits"]) and not d["decor"]).props("dense")
                 if not d["fits"]:
                     box.disable()
                 self.checks[d["entry_id"]] = box
