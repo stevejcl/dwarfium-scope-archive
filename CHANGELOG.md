@@ -2,6 +2,9 @@
 
 ## [V3.4.10] - 2026-12-29
 
+### Changed
+- Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
+
 ### Fixed
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
 
