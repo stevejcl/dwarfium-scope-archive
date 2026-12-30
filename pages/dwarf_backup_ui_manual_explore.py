@@ -1964,7 +1964,7 @@ class ManualExploreApp(DbPageMixin):
                 hint       = data.get("combination_hint") or "—"
                 single     = data.get("single_filter", True)
                 msg = (
-                    f"{n_sessions} sessions · {n_filters} filtre(s) · "
+                    t("siril_megastack_summary", sessions=n_sessions, filters=n_filters) + " · "
                     + (t("siril_megastack_single") if single else f"{t('siril_megastack_multi')} → {hint}")
                 )
                 ui.notify(f"📋 {msg}", type="info", timeout=8000)

@@ -7,6 +7,9 @@
 
 ### Fixed
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
+- Prepare for Siril (several sessions): the hint under "Already-stacked panels" said "Only affects mosaic sessions", while the choice also applies to normal sessions; it now says what is used.
+- Prepare for Siril: the message shown after saving is now fully translated (it mixed French and English).
+- Prepare for Siril (one session): bias and flat are no longer shown as missing (❌) when a single file was found for them.
 
 ## [V3.4.9] - 2026-12-16
 
