@@ -1,7 +1,8 @@
 """
 components/aladin_view.py - "Open in Aladin": the real sky around one target,
 in the self-hosted Aladin Lite (the same build as the Sky Map, served at
-/aladin), no session overlay. Replaces the external Aladin / ESASky link, which
+/aladin). With session=(entry_type, entry_id), the Sky Map's screen with that
+session only: outline, image, image on the sky. Replaces the external Aladin / ESASky link, which
 depended on the CDS servers (down Oct-Nov 2026).
 
     open_aladin_view(ra_deg, dec_deg, fov=3, name="")   # from a click handler
@@ -121,6 +122,9 @@ if (isNaN(RA) || isNaN(DEC)) {{
     )
 
 
+_session_html = {"page": None}      # built when opened, in the user's language
+
+
 def ensure_aladin_view_route() -> None:
     """Registers /aladin_view (once) and the /aladin static files (unless the
     app already serves them)."""
@@ -131,7 +135,8 @@ def ensure_aladin_view_route() -> None:
     html = _build_html()
 
     @app.get(VIEW_URL, include_in_schema=False)
-    async def aladin_view(ra: float = Query(None), dec: float = Query(None), fov: float = Query(3)):
+    async def aladin_view(ra: float = Query(None), dec: float = Query(None), fov: float = Query(3),
+                          entry_id: int = Query(None)):
         if aladin_dir() is None and ra is not None and dec is not None:
             # Aladin Lite not installed here: the CDS's, else ESASky - the one
             # chosen is checked, get_aladin_url falls back to ESASky unchecked
@@ -142,14 +147,21 @@ def ensure_aladin_view_route() -> None:
                 return RedirectResponse(url)
             return Response(content=_unavailable_html(ra, dec), media_type="text/html",
                             status_code=503)
-        return Response(content=html, media_type="text/html",
+        page = _session_html["page"] if entry_id is not None else None
+        return Response(content=page or html, media_type="text/html",
                         headers={"Cache-Control": "no-store"})
 
 
-def open_aladin_view(ra_deg: float, dec_deg: float, fov: float = 3, name: str = "") -> None:
-    """Opens the target in the (reused) Aladin tab. Call it from a click handler."""
+def open_aladin_view(ra_deg: float, dec_deg: float, fov: float = 3, name: str = "", session=None) -> None:
+    """Opens the target in the (reused) Aladin tab. Call it from a click handler.
+    session: (entry_type, entry_id) of a 'backup' or 'manual' session to show there."""
     ensure_aladin_view_route()
     params = {"ra": f"{float(ra_deg):.5f}", "dec": f"{float(dec_deg):+.5f}", "fov": fov}
     if name:
         params["name"] = name
+    if session and session[0] in ("backup", "manual") and session[1]:
+        from components.sky_map_wcs import build_session_html, register_session_routes
+        register_session_routes()
+        _session_html["page"] = build_session_html()
+        params["entry_type"], params["entry_id"] = session[0], int(session[1])
     open_in_sky_tab(f"{VIEW_URL}?{urlencode(params)}", ALADIN_TAB)

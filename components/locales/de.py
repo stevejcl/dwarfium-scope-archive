@@ -741,6 +741,10 @@ TRANSLATIONS: dict[str, str] = {
     "use_plate_solving":            "Use plate solving (ignore the goto coordinates)",  # TODO
     "plate_solving_running":        "Blind plate solving in progress (can take a few minutes)…",  # TODO
     "plate_solving_existing":       "Existing plate solving ({solver}, {date})",  # TODO
+    "plate_solving_redo":           "Astrometrie wiederholen",
+    "plate_solving_redo_hint":      "Löst das Bild erneut und ersetzt die vorhandene Lösung. Schlägt dies fehl, bleibt die vorhandene erhalten.",
+    "plate_solving_redone":         "Astrometrie wiederholt",
+    "plate_solving_kept":           "vorhandene Lösung bleibt erhalten.",
     "plate_solved_position":        "📐 Solved position: RA {ra}, DEC {dec} — {offset}° from the goto coordinates",  # TODO
     "solve_err_not_found":          "Session not found.",  # TODO
     "solve_err_mosaic":             "Raw mosaic: solved panel by panel by the astrometry scan.",  # TODO
@@ -1272,6 +1276,12 @@ TRANSLATIONS: dict[str, str] = {
     "sky_map_show_hidden":           "Show hidden",  # TODO
     "sky_map_hide":                  "Hide from the Sky Map",  # TODO
     "sky_map_unhide":                "Show on the Sky Map again",  # TODO
+    "sky_map_ov_opacity":           "On the map",  # TODO
+    "sky_map_ov_unsolved":          "Not placed on the map: this session has no plate solving yet.",  # TODO
+    "sky_map_ov_not_solved":        "Not placed on the map: this mosaic was solved tile by tile.",  # TODO
+    "sky_map_ov_no_image":          "Not placed on the map: image not found.",  # TODO
+    "sky_map_ov_placing":           "Placing the image on the map...",  # TODO
+    "sky_map_ov_framing":           "Not placed on the map: the image and the solved FITS don't have the same framing, and their stars could not be matched.",  # TODO
     "sky_map_hidden_done":           "Hidden from the Sky Map (still solved: not solved again by the next scan)",  # TODO
     "sky_map_shown_done":            "Shown on the Sky Map again",  # TODO
     "score_clear":                   "Clear the quality score",  # TODO

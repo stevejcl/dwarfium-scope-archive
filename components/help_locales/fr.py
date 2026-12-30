@@ -958,6 +958,9 @@ dans votre navigateur.
 - **Cliquez** sur un footprint pour voir les détails et un aperçu de l'image
 - **Faites pivoter** l'aperçu avec le bouton ↻
 - **Zoomez** l'aperçu avec + / −
+- L'image est aussi posée **sur la carte elle-même**, à sa place, à sa taille et dans son angle ; le curseur
+  **{t:sky_map_ov_opacity}** sous l'aperçu la rend plus ou moins transparente, pour la comparer au ciel
+  derrière. Fermer l'aperçu la retire. Les mosaïques brutes (résolues tuile par tuile) n'ont que l'aperçu
 - Chaque Dwarf possède sa propre **couche** dans Aladin — activez/désactivez
   la visibilité depuis le panneau de contrôle des couches (en haut à gauche de la carte)
 - Si plusieurs sessions se chevauchent, une liste vous permet de choisir laquelle ouvrir

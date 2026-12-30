@@ -244,7 +244,7 @@ When multiple sessions exist for the same object, a **Show Gallery** button appe
 - **Clean FITS** — remove raw FITS files to reclaim disk space (stacked files are kept)
 - **Restore FITS** — copy raw FITS files back from the backup drive
 - Backup or Restore the session between Dwarf and backup drive
-- Identify target — match RA/Dec against the DSO catalog, open in Aladin
+- Identify target — match RA/Dec against the DSO catalog, open in Aladin; redo the plate solving of the session
 - Detect nearby **comets and asteroids** via SkyBot (IMCCE)
 - Score session image quality
 - Add / remove from favourites
@@ -563,11 +563,12 @@ Aladin Lite is **bundled with the application** (`assets/aladin/`, served at `/a
 
 - **Sky background** — ESA's DSS colour survey first, then the CDS ones; the first that answers is used.
 - **Object names** (SIMBAD) — CDS Strasbourg, then the Harvard mirrors; a mirror that fails is tried last for 15 minutes.
-- **Open in Aladin** (Explore, Recommended tonight, target identification) — shows the target in the same built-in viewer (`/aladin_view`), with a link to [ESASky](https://sky.esa.int/esasky/) and ESASky as the fallback if Aladin Lite is not available. In a web browser the same tab is reused for each target; in the app's own window each one opens a new tab in the system browser, to compare targets side by side.
+- **Open in Aladin** (Explore, Recommended tonight, target identification) — shows the target in the same built-in viewer (`/aladin_view`), with a link to [ESASky](https://sky.esa.int/esasky/) and ESASky as the fallback if Aladin Lite is not available. Opened from a session, it also shows that session's outline and image, which can be placed on the sky. In a web browser the same tab is reused for each target; in the app's own window each one opens a new tab in the system browser, to compare targets side by side.
 
 - Sessions are resolved via **ASTAP** (local solver) or the **Nova astrometry.net API** (online fallback)
 - WCS footprints are drawn for each resolved session; mosaic panels are shown individually
 - **Overlap detection** highlights sessions covering the same sky area
+- **Show image** places the session's image on the map itself, at its place, size and angle, with an opacity slider (not for raw mosaics, solved tile by tile)
 - Per-Dwarf catalogs; multi-session highlight overlay; zoom / rotate preview
 - Configure ASTAP path and database (D50 for narrow FOV, G05 for wide FOV ≥ 5°) in Settings
 
