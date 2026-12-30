@@ -6,6 +6,7 @@
 - Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
 
 ### Fixed
+- Siril script 1.0.7: the HaRGB combination of raw Astro + Duo-Band sessions no longer stops at the alignment ("number of layers (1) is not consistent with sequence (3)"), nor the HOO combination of raw Duo-Band sessions ("Image must all have the same dimensions").
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
 
 ## [V3.4.9] - 2026-12-16
