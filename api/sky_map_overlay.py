@@ -5,7 +5,11 @@ The plate solving is made on the stacked FITS (else on the JPG); the map shows
 the JPG. This turns the stored solution (SessionWCS) into the one of the JPG:
 its size, and its row order. No plate solving here.
 """
+import math
 import os
+
+from api.drive_access import path_isfile
+from api.dwarf_backup_fct import win_long_path
 
 
 def solved_size(row, fits_path=None):
@@ -13,14 +17,35 @@ def solved_size(row, fits_path=None):
     ASTAP's reference pixel is the image centre; else the FITS header."""
     if row.get('solver') == 'astap' and row.get('crpix1') and row.get('crpix2'):
         return round(2 * row['crpix1'] - 1), round(2 * row['crpix2'] - 1)
-    if fits_path and os.path.isfile(fits_path):
+    if fits_path and path_isfile(fits_path):
         try:
             from astropy.io import fits
-            hdr = fits.getheader(fits_path)
+            hdr = fits.getheader(win_long_path(fits_path))
             return hdr['NAXIS1'], hdr['NAXIS2']
         except Exception as e:
             print(f'[sky_map] {fits_path}: {e}')
     return None
+
+
+def footprint(row, size=None):
+    """The 4 corners [ra, dec] of the solved image, exact near the poles and at
+    any angle (the size: solved_size() when not given), None without it."""
+    keys = ('crval1', 'crval2', 'crpix1', 'crpix2', 'cd1_1', 'cd1_2', 'cd2_1', 'cd2_2')
+    size = size or solved_size(row)
+    if not size or any(row.get(k) is None for k in keys):
+        return None
+    w, h = size
+    ra0, dec0 = math.radians(row['crval1']), math.radians(row['crval2'])
+    out = []
+    for px, py in ((0.5, 0.5), (w + 0.5, 0.5), (w + 0.5, h + 0.5), (0.5, h + 0.5)):
+        dx, dy = px - row['crpix1'], py - row['crpix2']
+        x = math.radians(row['cd1_1'] * dx + row['cd1_2'] * dy)      # tangent plane
+        y = math.radians(row['cd2_1'] * dx + row['cd2_2'] * dy)
+        den = math.cos(dec0) - y * math.sin(dec0)
+        ra = ra0 + math.atan2(x, den)
+        dec = math.atan2(math.sin(dec0) + y * math.cos(dec0), math.hypot(x, den))
+        out.append([math.degrees(ra) % 360, math.degrees(dec)])
+    return out
 
 
 def jpg_wcs(row, solved, jpg):
@@ -69,12 +94,11 @@ def overlay(conn, entry_type, entry_id):
         p = conn.execute("""SELECT COALESCE(md.location, ''), ms.jpeg_path, ms.stacked_fits_path FROM ManualSessionEntry me
                             JOIN ManualSession ms ON me.manual_session_id = ms.id
                             LEFT JOIN ManualSessionDrive md ON me.manual_session_drive = md.id WHERE me.id = ?""", (entry_id,)).fetchone()
-    from api.drive_access import path_isfile
     jpg_path = os.path.join(p[0] or '', p[1]) if p and p[1] else None
     if not jpg_path or not path_isfile(jpg_path):
         return {'ok': False, 'reason': 'no_image'}
     from PIL import Image
-    with Image.open(jpg_path) as im:
+    with Image.open(win_long_path(jpg_path)) as im:
         jpg = im.size
     fits_path = os.path.join(p[0] or '', p[2]) if p[2] else None
     wcs = jpg_wcs(row, solved_size(row, fits_path) or jpg, jpg)

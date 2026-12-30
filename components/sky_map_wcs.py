@@ -16,7 +16,7 @@ from components.sky_link import open_in_sky_tab, SKYMAP_TAB, aladin_dir
 from api.drive_access import path_exists
 from api.image_preview import build_preview_url, set_base_folder
 from api.dwarf_backup_fct import get_relative_file_path
-from api import sky_map_hidden
+from api import sky_map_hidden, sky_map_overlay
 from api.dwarf_backup_db_api import get_wcs_sessions, get_wcs_stats_per_dwarf, count_solved_panels
 
 _DWARF_FOV = {
@@ -331,20 +331,24 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '}\n'
 
     # The image on the sky itself, at its place, size and angle
-    js += 'function _removeSkyImg(){if(AL)try{AL.removeImageLayer("session-image");}catch(e){}}\n'
+    js += 'var _skyGen=0;\n'
+    js += 'function _removeSkyImg(){_skyGen++;if(AL)try{AL.removeImageLayer("session-image");}catch(e){}}\n'
     js += 'function _placeSkyImg(f,imgUrl,bar){\n'
     js += '  _removeSkyImg();\n'
+    js += '  var gen=_skyGen;\n'
+    js += '  function fail(k){if(gen===_skyGen)bar.textContent=TX["ov_"+k]||k;}\n'
     js += '  fetch(SERVER+"/skymap_overlay?entry_type="+encodeURIComponent(f.entry_type)+"&entry_id="+f.entry_id)\n'
     js += '  .then(function(r){return r.json();}).then(function(res){\n'
-    js += '    if(!res.ok){bar.textContent=TX["ov_"+res.reason]||res.reason;return;}\n'
-    js += '    var im=A.image(imgUrl,{name:f.label,imgFormat:"jpeg",wcs:res.wcs});\n'
+    js += '    if(gen!==_skyGen)return;\n'
+    js += '    if(!res.ok){fail(res.reason);return;}\n'
+    js += '    var im=A.image(imgUrl,{name:f.label,imgFormat:/\\.png(\\?|$)/i.test(imgUrl)?"png":"jpeg",wcs:res.wcs,errorCallback:function(){fail("no_image");}});\n'
     js += '    AL.setOverlayImageLayer(im,"session-image");\n'
     js += '    if(_selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\n'
     js += '    var lab=document.createElement("span");lab.textContent=TX.ov_opacity;\n'
     js += '    var s=document.createElement("input");s.type="range";s.min=0;s.max=100;s.value=100;s.id="sky-img-opacity";s.style.flex="1";\n'
     js += '    s.addEventListener("input",function(){im.setOpacity(s.value/100);});\n'
     js += '    bar.textContent="";bar.appendChild(lab);bar.appendChild(s);\n'
-    js += '  });\n'
+    js += '  }).catch(function(){fail("no_image");});\n'
     js += '}\n'
 
     js += 'var _previewZoom=400;\n'
@@ -676,10 +680,9 @@ def _register_skymap_route(footprints, ra_mean, dec_mean, server_url):
         """Where the session's image goes on the map (api/sky_map_overlay.py)."""
         def _get():
             from api.dwarf_backup_db import DB_NAME, connect_db, close_db
-            from api.sky_map_overlay import overlay
             c = connect_db(DB_NAME)
             try:
-                return overlay(c, entry_type, entry_id)
+                return sky_map_overlay.overlay(c, entry_type, entry_id)
             finally:
                 close_db(c)
         return JSONResponse(content=await asyncio.to_thread(_get))
@@ -1172,7 +1175,10 @@ def show_sky_map_wcs(conn=None, height='700px', limit=None):
                     n_panels = len(panels)
                 else:
                     # Session normale ou mosaïque restichée : footprint du WCS global
-                    corners = _footprint_corners(ra, dec, ps, orient)
+                    corners = sky_map_overlay.footprint({
+                        'solver': solver, 'crval1': crval1, 'crval2': crval2, 'crpix1': crpix1, 'crpix2': crpix2,
+                        'cd1_1': cd1_1, 'cd1_2': cd1_2, 'cd2_1': cd2_1, 'cd2_2': cd2_2,
+                    }) or _footprint_corners(ra, dec, ps, orient)
                     if corners is None:
                         continue
                     ra_c  = round(float(ra), 4)

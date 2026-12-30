@@ -4,6 +4,8 @@
 
 ### Changed
 - Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
+- Sky Map: "Show image" also places the session's image on the map itself, at its place, size and angle, with an opacity slider under the preview. It uses the existing plate solving; raw mosaics (solved tile by tile) only have the preview.
+- Sky Map: the outline of a solved session now matches its image exactly (angle, size, and close to the poles).
 
 ### Fixed
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
