@@ -7,6 +7,7 @@
 
 ### Fixed
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
+- The application starts again in the builds made with asyncssh 2.25: it stopped at once with "No module named 'asyncssh.sk_eddsa'".
 
 ## [V3.4.9] - 2026-12-16
 
