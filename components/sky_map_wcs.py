@@ -101,6 +101,14 @@ def _image_size_from_plate_scale(plate_scale):
     return None, None
 
 
+def _session_image_size(image_path, location):
+    """(width, height) of a session's image, None when it can't be read."""
+    if not image_path:
+        return None
+    path = image_path.replace('/', os.sep).replace('\\', os.sep)
+    return sky_map_overlay.image_size(path) if path_exists(path) else None
+
+
 def _footprint_corners(ra, dec, plate_scale, orientation):
     if ra is None or dec is None:
         return None
@@ -233,7 +241,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     texts = json.dumps({
         'best': t('sky_map_best_only'), 'best_hint': t('sky_map_best_only_hint'),
         'show_hidden': t('sky_map_show_hidden'),
-        'ov_opacity': t('sky_map_ov_opacity'), 'ov_not_solved': t('sky_map_ov_not_solved'),
+        'ov_opacity': t('sky_map_ov_opacity'), 'ov_placing': t('sky_map_ov_placing'), 'ov_not_solved': t('sky_map_ov_not_solved'),
         'ov_no_image': t('sky_map_ov_no_image'), 'ov_framing': t('sky_map_ov_framing'),
         'hide': t('sky_map_hide'), 'unhide': t('sky_map_unhide'),
     }, ensure_ascii=False)
@@ -336,11 +344,12 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += 'function _placeSkyImg(f,imgUrl,bar){\n'
     js += '  _removeSkyImg();\n'
     js += '  var gen=_skyGen;\n'
-    js += '  function fail(k){if(gen===_skyGen)bar.textContent=TX["ov_"+k]||k;}\n'
+    js += '  function fail(k,d){if(gen===_skyGen)bar.textContent=(TX["ov_"+k]||k)+(d?" ("+d+")":"");}\n'
+    js += '  bar.textContent=TX.ov_placing;\n'
     js += '  fetch(SERVER+"/skymap_overlay?entry_type="+encodeURIComponent(f.entry_type)+"&entry_id="+f.entry_id)\n'
     js += '  .then(function(r){return r.json();}).then(function(res){\n'
     js += '    if(gen!==_skyGen)return;\n'
-    js += '    if(!res.ok){fail(res.reason);return;}\n'
+    js += '    if(!res.ok){fail(res.reason,res.detail);return;}\n'
     js += '    var im=A.image(imgUrl,{name:f.label,imgFormat:/\\.png(\\?|$)/i.test(imgUrl)?"png":"jpeg",wcs:res.wcs,errorCallback:function(){fail("no_image");}});\n'
     js += '    AL.setOverlayImageLayer(im,"session-image");\n'
     js += '    if(_selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\n'
@@ -1175,10 +1184,18 @@ def show_sky_map_wcs(conn=None, height='700px', limit=None):
                     n_panels = len(panels)
                 else:
                     # Session normale ou mosaïque restichée : footprint du WCS global
-                    corners = sky_map_overlay.footprint({
-                        'solver': solver, 'crval1': crval1, 'crval2': crval2, 'crpix1': crpix1, 'crpix2': crpix2,
-                        'cd1_1': cd1_1, 'cd1_2': cd1_2, 'cd2_1': cd2_1, 'cd2_2': cd2_2,
-                    }) or _footprint_corners(ra, dec, ps, orient)
+                    wcs = {'solver': solver, 'crval1': crval1, 'crval2': crval2, 'crpix1': crpix1, 'crpix2': crpix2,
+                           'cd1_1': cd1_1, 'cd1_2': cd1_2, 'cd2_1': cd2_1, 'cd2_2': cd2_2}
+                    size = None
+                    if solver != 'astap' and crpix1 is not None:
+                        # Nova: CRVAL is not the centre, the image's size is needed
+                        size = _session_image_size(image_path, location) or _image_size_from_plate_scale(ps)
+                        size = size if size[0] else None
+                    exact = sky_map_overlay.footprint(wcs, size)
+                    if exact:
+                        corners, (ra, dec) = exact[:4], exact[4]
+                    else:
+                        corners = _footprint_corners(ra, dec, ps, orient)
                     if corners is None:
                         continue
                     ra_c  = round(float(ra), 4)
