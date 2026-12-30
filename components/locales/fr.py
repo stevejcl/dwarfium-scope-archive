@@ -1270,6 +1270,7 @@ TRANSLATIONS: dict[str, str] = {
     "sky_map_hide":                  "Masquer de la Sky Map",
     "sky_map_unhide":                "Réafficher sur la Sky Map",
     "sky_map_ov_opacity":           "Sur la carte",
+    "sky_map_ov_unsolved":          "Non placée sur la carte : cette session n'a pas encore de résolution astrométrique.",
     "sky_map_ov_not_solved":        "Non placée sur la carte : mosaïque résolue tuile par tuile.",
     "sky_map_ov_no_image":          "Non placée sur la carte : image introuvable.",
     "sky_map_ov_placing":           "Placement de l'image sur la carte...",

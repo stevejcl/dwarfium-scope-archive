@@ -211,6 +211,24 @@ def jpg_wcs(row, solved, jpg):
                      [[cd[0][0] / fx, cd[0][1] / fy], [cd[1][0] / fx, cd[1][1] / fy]])
 
 
+def _session_paths(conn, entry_type, entry_id):
+    """(drive, image, stacked FITS) of a session as stored, None if unknown."""
+    if entry_type == 'backup':
+        return conn.execute("""SELECT bd.location, dd.file_path, dd.stacked_fits_path FROM BackupEntry be
+                            JOIN DwarfData dd ON be.dwarf_data_id = dd.id
+                            JOIN BackupDrive bd ON be.backup_drive_id = bd.id WHERE be.id = ?""", (entry_id,)).fetchone()
+    return conn.execute("""SELECT COALESCE(md.location, ''), ms.jpeg_path, ms.stacked_fits_path FROM ManualSessionEntry me
+                            JOIN ManualSession ms ON me.manual_session_id = ms.id
+                            LEFT JOIN ManualSessionDrive md ON me.manual_session_drive = md.id WHERE me.id = ?""", (entry_id,)).fetchone()
+
+
+def session_image(conn, entry_type, entry_id):
+    """Path of a session's image, None when it is not there."""
+    p = _session_paths(conn, entry_type, entry_id)
+    path = os.path.join(p[0] or '', p[1]) if p and p[1] else None
+    return path if path and path_isfile(path) else None
+
+
 def overlay(conn, entry_type, entry_id):
     """{'ok': True, 'wcs': {...}} of a session's image, or {'ok': False, 'reason'}:
     'not_solved' (or a raw mosaic, solved tile by tile), 'no_image', 'framing'."""
@@ -220,14 +238,7 @@ def overlay(conn, entry_type, entry_id):
     if not r or r[3] is None:
         return {'ok': False, 'reason': 'not_solved'}
     row = dict(zip(cols, r))
-    if entry_type == 'backup':
-        p = conn.execute("""SELECT bd.location, dd.file_path, dd.stacked_fits_path FROM BackupEntry be
-                            JOIN DwarfData dd ON be.dwarf_data_id = dd.id
-                            JOIN BackupDrive bd ON be.backup_drive_id = bd.id WHERE be.id = ?""", (entry_id,)).fetchone()
-    else:
-        p = conn.execute("""SELECT COALESCE(md.location, ''), ms.jpeg_path, ms.stacked_fits_path FROM ManualSessionEntry me
-                            JOIN ManualSession ms ON me.manual_session_id = ms.id
-                            LEFT JOIN ManualSessionDrive md ON me.manual_session_drive = md.id WHERE me.id = ?""", (entry_id,)).fetchone()
+    p = _session_paths(conn, entry_type, entry_id)
     jpg_path = os.path.join(p[0] or '', p[1]) if p and p[1] else None
     if not jpg_path or not path_isfile(jpg_path):
         return {'ok': False, 'reason': 'no_image'}
