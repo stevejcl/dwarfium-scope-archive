@@ -1276,6 +1276,7 @@ TRANSLATIONS: dict[str, str] = {
     "sky_map_hide":                  "Hide from the Sky Map",
     "sky_map_unhide":                "Show on the Sky Map again",
     "sky_map_ov_opacity":           "On the map",
+    "sky_map_ov_unsolved":          "Not placed on the map: this session has no plate solving yet.",
     "sky_map_ov_not_solved":        "Not placed on the map: this mosaic was solved tile by tile.",
     "sky_map_ov_no_image":          "Not placed on the map: image not found.",
     "sky_map_ov_placing":           "Placing the image on the map...",

@@ -9,6 +9,7 @@
 ### Changed
 - Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
 - Sky Map: "Show image" also places the session's image on the map itself, at its place, size and angle, with an opacity slider under the preview. It uses the existing plate solving; raw mosaics (solved tile by tile) only have the preview. An image cropped, resized or turned compared with the solved FITS is placed with its stars.
+- "Open in Aladin" of a session (target identification, object association, session image): shows the Sky Map's screen with that session only: its outline, its image at the bottom right and, when "On the map" is ticked, the image on the sky.
 - Sky Map: the outline of a solved session now matches its image exactly (angle, size, and close to the poles). Sessions solved by Nova were off-centre, on the map and in the position given by a new plate solving.
 
 ### Fixed
