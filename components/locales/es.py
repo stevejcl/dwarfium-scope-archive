@@ -567,7 +567,9 @@ TRANSLATIONS: dict[str, str] = {
     "siril_megastack_mode_label":   "Stacking mode",  # TODO
     "siril_megastack_mode_raw":     "Raw files",  # TODO
     "siril_megastack_mode_stacked_panels":   "Already-stacked panels",  # TODO
-    "siril_megastack_mode_hint":    "Only affects mosaic sessions",  # TODO
+    "siril_megastack_mode_hint":    "Ya apiladas: usa la imagen apilada por el Dwarf, una por sesión (o por panel de mosaico)",
+    "siril_megastack_summary":      "{sessions} sesiones · {filters} filtro(s)",
+    "siril_megastack_stacked_tag":  "imágenes ya apiladas",
     "filter_objects":               "🔍 Filter objects...",  # TODO
     "view_linked_manual":           "🔗 View linked Manual session",  # TODO
     "show_panels":                  "🧩 Show Current Panels",  # TODO

@@ -3646,8 +3646,8 @@ class ExploreApp(DbPageMixin):
                 lights = len(data.get("lights", []))
                 darks  = data["darks"]["count"]
                 status = data["darks"]["status"]
-                bias   = "✅" if data.get("bias_dir") else "❌"
-                flat   = "✅" if data.get("flat_dir") else "❌"
+                bias   = "✅" if data.get("bias_file") or data.get("bias_dir") else "❌"
+                flat   = "✅" if data.get("flat_file") or data.get("flat_dir") else "❌"
                 ui.notify(
                     f"📋 {lights} lights · 🎯 {darks} darks ({status}) · "
                     f"bias {bias} · flat {flat}",
@@ -3748,9 +3748,9 @@ class ExploreApp(DbPageMixin):
                 n_filters  = len(data.get("filters", []))
                 hint       = data.get("combination_hint") or "—"
                 single     = data.get("single_filter", True)
-                mode_tag   = " · panels déjà stackés" if data.get("stack_mode") == "stacked_panels" else ""
+                mode_tag   = f" · {t('siril_megastack_stacked_tag')}" if data.get("stack_mode") == "stacked_panels" else ""
                 msg = (
-                    f"{n_sessions} sessions · {n_filters} filtre(s) · "
+                    t("siril_megastack_summary", sessions=n_sessions, filters=n_filters) + " · "
                     + (t("siril_megastack_single") if single else f"{t('siril_megastack_multi')} → {hint}")
                     + mode_tag
                 )
