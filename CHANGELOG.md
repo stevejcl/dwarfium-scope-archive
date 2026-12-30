@@ -3,6 +3,7 @@
 ## [V3.4.10] - 2026-12-29
 
 ### Added
+- Explore, Manual Explore: ◀ ▶ arrows above the sessions list go to the previous / next session of the selected object, with the position (3 / 12), without opening the list.
 - Explore, Manual Explore, "Identify target" window: a "Redo plate solving" button next to the existing solution. It solves the session's image again without the goto position and replaces the solution; if the new one fails, the existing one is kept.
 
 ### Changed
@@ -14,6 +15,7 @@
 
 ### Fixed
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
+- Explore: going quickly from one session to another while a FITS preview is being prepared no longer mixes their details; "Loading..." is shown meanwhile instead of the previous session's image.
 - Prepare for Siril (several sessions): the hint under "Already-stacked panels" said "Only affects mosaic sessions", while the choice also applies to normal sessions; it now says what is used.
 - Prepare for Siril: the message shown after saving is now fully translated (it mixed French and English).
 - Prepare for Siril (one session): bias and flat are no longer shown as missing (❌) when a single file was found for them.

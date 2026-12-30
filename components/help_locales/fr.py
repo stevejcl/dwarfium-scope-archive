@@ -338,6 +338,8 @@ menu déroulant **{t:session_list}** pour voir :
 - Images stackées et temps de pose total avec **score de qualité** (⭐⭐⭐⭐ 78.2)
 - **🎯 Dark match** — combien de darks de calibration sont disponibles
 
+Les flèches ◀ ▶ au-dessus de la liste passent à la session précédente / suivante (position 3 / 12) sans l'ouvrir.
+
 ## Score de qualité d'image
 
 Chaque session est évaluée sur une échelle de 0 à 100 en deux passes :
@@ -437,6 +439,7 @@ Siril, GraXpert ou tout autre outil de traitement.
 - **{t:backup_drive}** — filtrer par disque
 - **{t:dwarf_label}** — filtrer par appareil Dwarf
 - **{t:session_list}** — sélectionner une session spécifique à afficher
+  Les flèches ◀ ▶ au-dessus de la liste passent à la session précédente / suivante (position 3 / 12) sans l'ouvrir.
 
 ## Galerie
 
