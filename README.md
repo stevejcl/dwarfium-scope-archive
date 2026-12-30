@@ -244,7 +244,7 @@ When multiple sessions exist for the same object, a **Show Gallery** button appe
 - **Clean FITS** — remove raw FITS files to reclaim disk space (stacked files are kept)
 - **Restore FITS** — copy raw FITS files back from the backup drive
 - Backup or Restore the session between Dwarf and backup drive
-- Identify target — match RA/Dec against the DSO catalog, open in Aladin
+- Identify target — match RA/Dec against the DSO catalog, open in Aladin; redo the plate solving of the session
 - Detect nearby **comets and asteroids** via SkyBot (IMCCE)
 - Score session image quality
 - Add / remove from favourites
