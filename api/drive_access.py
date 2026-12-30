@@ -14,7 +14,7 @@ _DRIVE_REMOTE = 4
 
 _lock = threading.Lock()
 _state: dict[str, tuple[bool, float]] = {}    # root -> (online, when)
-_pending: dict[str, threading.Event] = {}     # root -> set once it answered
+_pending: dict[str, tuple[threading.Event, float]] = {}  # root -> (set once it answered, asked when)
 
 
 def _network_root(path: str) -> str | None:
@@ -43,10 +43,10 @@ def network_drive_offline(path: str) -> bool:
         online, when = _state.get(root, (None, 0.0))
         if online is not None and time.monotonic() - when < CACHE_S:
             return not online
-        done = _pending.get(root)
-        if done is not None:
-            return True     # asked already, still no answer
-        done = _pending[root] = threading.Event()
+        done, asked = _pending.get(root, (None, 0.0))
+        ask = done is None
+        if ask:
+            done, asked = _pending[root] = threading.Event(), time.monotonic()
 
     def _check():
         answer = False
@@ -58,8 +58,11 @@ def network_drive_offline(path: str) -> bool:
                 _pending.pop(root, None)
             done.set()
 
-    threading.Thread(target=_check, daemon=True).start()
-    if not done.wait(CHECK_TIMEOUT_S):
+    if ask:
+        threading.Thread(target=_check, daemon=True).start()
+    # Asked already by another request (the Sky Map asks twice at once): its
+    # answer is waited for, not taken as offline before CHECK_TIMEOUT_S
+    if not done.wait(max(0.0, asked + CHECK_TIMEOUT_S - time.monotonic())):
         return True
     with _lock:
         return not _state[root][0]

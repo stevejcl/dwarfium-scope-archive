@@ -1281,6 +1281,8 @@ TRANSLATIONS: dict[str, str] = {
     "sky_map_ov_unsolved":          "Non placée sur la carte : cette session n'a pas encore de résolution astrométrique.",
     "sky_map_ov_not_solved":        "Non placée sur la carte : mosaïque résolue tuile par tuile.",
     "sky_map_ov_no_image":          "Non placée sur la carte : image introuvable.",
+    "sky_map_ov_offline":           "Non placée sur la carte : le disque réseau n'a pas répondu, réessayez dans un instant.",
+    "sky_map_ov_load":              "Non placée sur la carte : l'image n'a pas pu être chargée.",
     "sky_map_ov_placing":           "Placement de l'image sur la carte...",
     "sky_map_ov_framing":           "Non placée sur la carte : l'image et le FITS résolu n'ont pas le même cadrage, et leurs étoiles n'ont pas pu être rapprochées.",
     "sky_map_hidden_done":           "Masquée de la Sky Map (toujours résolue : pas résolue à nouveau au prochain scan)",

@@ -20,6 +20,7 @@
 - Prepare for Siril: the message shown after saving is now fully translated (it mixed French and English).
 - Prepare for Siril (one session): bias and flat are no longer shown as missing (❌) when a single file was found for them.
 - The application starts again in the builds made with asyncssh 2.25: it stopped at once with "No module named 'asyncssh.sk_eddsa'".
+- Sessions on a network drive: an image was sometimes said to be missing although the drive was connected, mostly on the Sky Map ("image not found"), when two requests checked the drive at the same moment. The Sky Map's message now gives the path of a missing image, and tells it from a drive that doesn't answer or an image that can't be loaded.
 
 ## [V3.4.9] - 2026-12-16
 
