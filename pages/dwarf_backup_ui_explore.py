@@ -51,6 +51,7 @@ from components.menu import menu
 from components.astro_object_associate import DwarfData, show_unknown_target_dialog
 from components.db_page_mixin import DbPageMixin
 from components.action_icon import ActionIcon
+from components.session_nav import SessionNav
 from components.folder_picker import choose_folder
 from components import frame_review
 from components import wcs_mosaic
@@ -434,9 +435,11 @@ class ExploreApp(DbPageMixin):
                                 )
                                 self.fav_filter_active = False
                                 self._update_fav_filter_icon()
+                                self.session_nav = SessionNav()
                             self.file_list = ui.select(options=[], on_change=self.on_file_selected).props('outlined').classes('w-full max-w-full').style('overflow-x: auto;')
                             self.file_list.style('overflow: hidden; text-overflow: ellipsis;')
                             self._dense_when_many(self.file_list)
+                            self.session_nav.attach(self.file_list)
 
                         # Large icons, text in a tooltip (components/action_icon.py), grouped:
                         # view · process · plan · archive · delete (apart, red)
@@ -2180,6 +2183,8 @@ class ExploreApp(DbPageMixin):
 
             self.preview_image_path = full_path
             await self.update_preview(full_path)
+            if self.current_session_row is not row:
+                return   # another session chosen meanwhile
             self.update_preview_icons()
 
     def on_identify_target_click(self, dwarf_data: DwarfData, descriptiondb, backup_entry_id=None):
@@ -2286,6 +2291,7 @@ class ExploreApp(DbPageMixin):
         self.details_preview.clear()
         self.preview_image_type = get_extension(preview_image_path)
         self.preview_image_path = preview_image_path
+        self._preview_request = None   # a conversion still running is dropped
 
         if self.session_offline:
             self.nb_fits_files = self.nb_failed_fits_files = None
@@ -2302,7 +2308,15 @@ class ExploreApp(DbPageMixin):
             return
 
         # convert Fits for preview
+        self._preview_request = request = object()
+        if self.preview_image_path.lower().endswith('.fits'):
+            # A few seconds: not the previous session's image meanwhile
+            self.preview_image.visible = False
+            self.fullscreen_image.visible = False
+            self.no_image_label.text = t('loading')
         preview_image_path = await self.set_preview(self.preview_image_path)
+        if self._preview_request is not request:
+            return   # another preview asked during the conversion: that one is shown
         file_path = get_file_path(preview_image_path, self.base_folder)
 
         size_dir_kb = None

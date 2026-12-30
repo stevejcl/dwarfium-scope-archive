@@ -34,6 +34,7 @@ from api.dwarf_backup_db import DB_NAME, connect_db
 from api.drive_access import network_drive_offline
 from components.db_page_mixin import DbPageMixin
 from components.action_icon import ActionIcon
+from components.session_nav import SessionNav
 from api.dwarf_backup_db_api import (
     get_dwarf_Names,
     get_backupDrive_Names,
@@ -396,6 +397,7 @@ class ManualExploreApp(DbPageMixin):
                                 )
                                 self.fav_filter_active = False
                                 self._update_fav_filter_icon()
+                                self.session_nav = SessionNav()
                             self.file_list = (
                                 ui.select(options=[], on_change=self.on_file_selected)
                                 .props('outlined')
@@ -404,6 +406,7 @@ class ManualExploreApp(DbPageMixin):
                             )
                             self.file_list.style('overflow: hidden; text-overflow: ellipsis;')
                             self._dense_when_many(self.file_list)
+                            self.session_nav.attach(self.file_list)
 
                         # Action buttons (shown/hidden depending on selection)
                         # Large icons, text in a tooltip (components/action_icon.py)
