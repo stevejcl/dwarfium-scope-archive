@@ -338,6 +338,8 @@ Click a target in the left panel, then select a session from the
 - Stacked shots and total exposure time with **quality score** (⭐⭐⭐⭐ 78.2)
 - **🎯 Dark match** — how many calibration darks are available for this session
 
+The ◀ ▶ arrows above the list go to the previous / next session (position 3 / 12) without opening it.
+
 ## Image Quality Score
 
 Each session can be scored on a scale of 0–100 based on two passes:
@@ -435,6 +437,7 @@ Siril, GraXpert or any other processing tool.
 - **{t:backup_drive}** — filter by drive
 - **{t:dwarf_label}** — filter by Dwarf device
 - **{t:session_list}** — select a specific session to view
+  The ◀ ▶ arrows above the list go to the previous / next session (position 3 / 12) without opening it.
 
 ## Gallery
 

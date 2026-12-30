@@ -403,6 +403,8 @@ TRANSLATIONS: dict[str, str] = {
     "delete_entries_only":          "Delete entries only",
     "manual_session_info":          "ManualSession records hold the metadata (RA/Dec, description, file paths).",
     "select_session_for":           "Select a session for",
+    "session_previous":             "Previous session",
+    "session_next":                 "Next session",
     "select_a_session":             "Select a session",
     "backup_available_on":          "Backup Available on:",
     "all_backups":                  "(All Backups)",

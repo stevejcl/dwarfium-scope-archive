@@ -405,6 +405,8 @@ TRANSLATIONS: dict[str, str] = {
     "delete_entries_only":          "Supprimer les entrées uniquement",
     "manual_session_info":          "Les enregistrements ManualSession contiennent les métadonnées (AR/Déc, description, chemins).",
     "select_session_for":           "Sélectionner une session pour",
+    "session_previous":             "Session précédente",
+    "session_next":                 "Session suivante",
     "select_a_session":             "Sélectionner une session",
     "backup_available_on":          "Sauvegarde disponible sur :",
     "all_backups":                  "(Tous les disques)",

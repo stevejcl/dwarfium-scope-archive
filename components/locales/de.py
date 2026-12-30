@@ -406,6 +406,8 @@ TRANSLATIONS: dict[str, str] = {
     "delete_entries_only":          "Delete entries only",  # TODO
     "manual_session_info":          "ManualSession records hold the metadata (RA/Dec, description, file paths).",  # TODO
     "select_session_for":           "Select a session for",  # TODO
+    "session_previous":             "Vorherige Sitzung",
+    "session_next":                 "Nächste Sitzung",
     "select_a_session":             "Select a session",  # TODO
     "backup_available_on":          "Backup Available on:",  # TODO
     "all_backups":                  "(All Backups)",  # TODO
