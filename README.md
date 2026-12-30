@@ -568,6 +568,7 @@ Aladin Lite is **bundled with the application** (`assets/aladin/`, served at `/a
 - Sessions are resolved via **ASTAP** (local solver) or the **Nova astrometry.net API** (online fallback)
 - WCS footprints are drawn for each resolved session; mosaic panels are shown individually
 - **Overlap detection** highlights sessions covering the same sky area
+- **Show image** places the session's image on the map itself, at its place, size and angle, with an opacity slider (not for raw mosaics, solved tile by tile)
 - Per-Dwarf catalogs; multi-session highlight overlay; zoom / rotate preview
 - Configure ASTAP path and database (D50 for narrow FOV, G05 for wide FOV ≥ 5°) in Settings
 

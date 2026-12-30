@@ -7,6 +7,8 @@
 
 ### Changed
 - Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
+- Sky Map: "Show image" also places the session's image on the map itself, at its place, size and angle, with an opacity slider under the preview. It uses the existing plate solving; raw mosaics (solved tile by tile) only have the preview.
+- Sky Map: the outline of a solved session now matches its image exactly (angle, size, and close to the poles).
 
 ### Fixed
 - Siril script 1.0.7: the HaRGB combination of raw Astro + Duo-Band sessions no longer stops at the alignment ("number of layers (1) is not consistent with sequence (3)"), nor the HOO combination of raw Duo-Band sessions ("Image must all have the same dimensions").
