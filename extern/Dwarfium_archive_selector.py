@@ -3,7 +3,7 @@
 SPDX-License-Identifier: GPL-3.0-or-later
 
 Dwarfium Session Selector
-Version 1.0.6
+Version 1.0.7
 """
 
 """
@@ -23,6 +23,11 @@ ChangeLog:
             Standalone Version: Support photometry from a session folder, can add flat and dark files manually
     1.0.6   The "Build failed" message now shows the failed command or step, its error and the log location
             Choosing an archive no longer stops on sessions with an incomplete shotsInfo.json
+    1.0.7   HaRGB from raw Duo-Band lights: the Ha and OIII stacks (one layer) are aligned with the colour
+            broadband stack as 3-layer images (Siril's register stopped: "number of layers (1) is not
+            consistent with sequence (3)")
+            Raw Duo-Band lights: Ha extracted at the size of the OIII (it was half of it, and the HOO
+            combination stopped: "Image must all have the same dimensions")
 """
 
 from genericpath import exists
@@ -114,8 +119,8 @@ except ImportError:   # Scope Archive (HEADLESS): the classes defined, never sho
     QWidget = None
 
 APP_NAME = "Dwarfium Archive Selector"
-VERSION = "1.0.6"
-BUILD = "20261216"
+VERSION = "1.0.7"
+BUILD = "20261230"
 AUTHOR = "Stefan Schmidt-Bilkenroth"
 
 PRESET_FILE = "dwarfium-archive-select.json"
@@ -4377,8 +4382,9 @@ class PreprocessingInterface(QMainWindow):
                     f"# PYTHON_CLEANUP {os.path.join(proc, 'dark_*.fit')}",
                     f"# PYTHON_CLEANUP {os.path.join(proc, 'master_dark.fit')}",
                     "",
-                    "# Extract Ha and OIII from each calibrated frame",
-                    f"seqextract_HaOIII {seq}",
+                    "# Extract Ha and OIII from each calibrated frame (-resample=ha: without it",
+                    "# the Ha is half the size of the OIII, and rgbcomp refuses the two together)",
+                    f"seqextract_HaOIII {seq} -resample=ha",
                     "",
                     f"# PYTHON_CLEANUP {os.path.join(proc, 'pp_light_*.fit')}",
                     "",
@@ -4650,9 +4656,20 @@ class PreprocessingInterface(QMainWindow):
                         return []
                     return ["platesolve " + " ".join(platesolve_args(sessions, optics=False))]
                 lines += [f"load stack_{a_safe}"] + _solve(groups.get(astro, [])) + ['save "align_tmp/img_1"']
-                lines += [f"load {ha_stack}"] + _solve(groups.get(dual, [])) + ['save "align_tmp/img_2"']
                 if oiii_stack:
-                    lines += [f"load {oiii_stack}"] + _solve(groups.get(dual, [])) + ['save "align_tmp/img_3"']
+                    # The extracted Ha and OIII are mono, the broadband has 3 layers:
+                    # register stops on a sequence that mixes them ("number of layers
+                    # (1) is not consistent with sequence (3)"). Each one goes in with
+                    # its layer repeated 3 times, a single layer is taken back below.
+                    lines += [
+                        "# Ha and OIII as 3-layer images, like the broadband (same sequence)",
+                        f"rgbcomp {ha_stack} {ha_stack} {ha_stack} -out=mono3_ha",
+                        f"rgbcomp {oiii_stack} {oiii_stack} {oiii_stack} -out=mono3_oiii",
+                        "load mono3_ha",
+                    ] + _solve(groups.get(dual, [])) + ['save "align_tmp/img_2"', "load mono3_oiii"]
+                    lines += _solve(groups.get(dual, [])) + ['save "align_tmp/img_3"']
+                else:
+                    lines += [f"load {ha_stack}"] + _solve(groups.get(dual, [])) + ['save "align_tmp/img_2"']
                 lines += ["cd align_tmp", "link align_"]
                 if needs_platesolve:
                     # -framing=current: every image on the frame of the reference
@@ -4687,11 +4704,15 @@ class PreprocessingInterface(QMainWindow):
                 ]
                 if oiii_stack:
                     lines += [
-                        "# Aligned Duo-Band Ha and OIII (mono)",
+                        "# Aligned Duo-Band Ha and OIII: back to mono (their 3 layers are the same)",
                         "load r_align_00002",
+                        "split mono_ha mono_ha_2 mono_ha_3",
+                        "load mono_ha",
                     ] + SUB + [
                         'save "aligned_ha"',
                         "load r_align_00003",
+                        "split mono_oiii mono_oiii_2 mono_oiii_3",
+                        "load mono_oiii",
                     ] + SUB + [
                         'save "aligned_oiii"',
                         f'cd "{cwd}"',
@@ -4801,6 +4822,7 @@ class PreprocessingInterface(QMainWindow):
                     "",
                     "# Cleanup intermediate files — keep only stack_*.fit and final_*.fit",
                     f"# PYTHON_CLEANUP {os.path.join(cwd, 'align_tmp')}",
+                    f"# PYTHON_CLEANUP {os.path.join(cwd, 'mono3_*.fit')}",
                     f"# PYTHON_CLEANUP {os.path.join(cwd, 'composed_rgb.fit')}",
                     f"# PYTHON_CLEANUP {os.path.join(cwd, 'blend_*.fit')}",
                     f"# PYTHON_CLEANUP {os.path.join(cwd, 'lin_*.fit')}",
