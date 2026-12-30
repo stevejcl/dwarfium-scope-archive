@@ -519,7 +519,7 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
 
 
             # ── end comet section ──────────────────────────────────────────────
-            ui.button(t('open_in_aladin'), on_click=lambda: open_aladin_view(pos["ra"], pos["dec"], fov=3.0)).props('flat color=primary')
+            ui.button(t('open_in_aladin'), on_click=lambda: open_aladin_view(pos["ra"], pos["dec"], fov=3.0, name=target or "", session=solve_entry)).props('flat color=primary')
 
             with ui.row().classes("justify-end mt-4"):
                 custom_name = ui.input(label=t('custom_description2'), value=old_description).bind_value(shared, 'custom_name').classes('mt-2').style('width: 600px; ; max-width: none')

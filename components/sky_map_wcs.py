@@ -203,7 +203,14 @@ def _html_attr(text: str) -> str:
     return _h.escape(text, quote=True)
 
 
-def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
+def build_session_html():
+    """The Sky Map's page with a single session, /aladin_view?ra=&dec=&fov=&name=
+    &entry_type=&entry_id= (components/aladin_view.py): its outline, its image
+    at the bottom right and, when ticked, on the sky."""
+    return _build_aladin_html([], 0, 0, '', single=True)
+
+
+def _build_aladin_html(footprints, ra_mean, dec_mean, server_url, single=False):
     target = str(round(float(ra_mean), 4)) + ' ' + str(round(float(dec_mean), 4))
     srv    = json.dumps(server_url)
 
@@ -241,7 +248,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     texts = json.dumps({
         'best': t('sky_map_best_only'), 'best_hint': t('sky_map_best_only_hint'),
         'show_hidden': t('sky_map_show_hidden'),
-        'ov_opacity': t('sky_map_ov_opacity'), 'ov_placing': t('sky_map_ov_placing'), 'ov_not_solved': t('sky_map_ov_not_solved'),
+        'ov_opacity': t('sky_map_ov_opacity'), 'ov_placing': t('sky_map_ov_placing'), 'ov_unsolved': t('sky_map_ov_unsolved'), 'ov_not_solved': t('sky_map_ov_not_solved'),
         'ov_no_image': t('sky_map_ov_no_image'), 'ov_framing': t('sky_map_ov_framing'),
         'hide': t('sky_map_hide'), 'unhide': t('sky_map_unhide'),
     }, ensure_ascii=False)
@@ -249,7 +256,8 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     # global (the popups' onclick="..."); initAL waits for window.A
     js  = 'import(' + json.dumps(ALADIN_LOCAL_JS) + ').then(function(m){window.A=m.default;}).catch(function(e){\n'
     js += '  document.getElementById("info").textContent="Aladin Lite not found: "+e;});\n'
-    js += 'var SERVER=' + srv + ';\n'
+    js += 'var SERVER=' + ('location.origin' if single else srv) + ';\n'
+    js += 'var ONE=' + ('new URLSearchParams(location.search)' if single else 'null') + ';\n'
     js += 'var HIPS=' + json.dumps(list(HIPS_DSS_COLOR)) + ';\n'
     js += 'function _probe(u){var c=new AbortController(),t=setTimeout(function(){c.abort();},4000);\n'
     js += '  return fetch(u.replace(/\\/$/,"")+"/properties",{signal:c.signal})\n'
@@ -318,7 +326,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '  document.getElementById("dw-popup").style.display="none";\n'
     js += '  _highlightFootprint(f);\n'
     js += '  var setUrl=SERVER+"/skymap_setbase?base="+encodeURIComponent(f.base_folder);\n'
-    js += '  fetch(setUrl).then(function(){\n'
+    js += '  (f.base_folder?fetch(setUrl):Promise.resolve()).then(function(){\n'
     js += '    var imgUrl=SERVER+f.img_url;\n'
     js += '    AL.gotoRaDec(f.ra,f.dec);\n'
     js += '    var fov;\n'
@@ -356,7 +364,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '    var lab=document.createElement("span");lab.textContent=TX.ov_opacity;\n'
     js += '    var s=document.createElement("input");s.type="range";s.min=0;s.max=100;s.value=100;s.id="sky-img-opacity";s.style.flex="1";\n'
     js += '    s.addEventListener("input",function(){im.setOpacity(s.value/100);});\n'
-    js += '    bar.textContent="";bar.appendChild(lab);bar.appendChild(s);\n'
+    js += '    bar.textContent="";if(!ONE)bar.appendChild(lab);bar.appendChild(s);\n'
     js += '  }).catch(function(){fail("no_image");});\n'
     js += '}\n'
 
@@ -389,7 +397,16 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '  var bar=document.createElement("div");\n'
     js += '  bar.style.cssText="display:flex;align-items:center;gap:8px;color:#ccc;font-size:12px;margin-top:6px";\n'
     js += '  ov.appendChild(bar);\n'
-    js += '  _placeSkyImg(f,imgUrl,bar);\n'
+    js += '  if(!ONE){_placeSkyImg(f,imgUrl,bar);return;}\n'
+    js += '  _removeSkyImg();\n'
+    js += '  if(!f.entry_type){bar.textContent=TX.ov_unsolved;return;}\n'
+    js += '  var lab=document.createElement("label"),cb=document.createElement("input"),slot=document.createElement("div");\n'
+    js += '  cb.type="checkbox";cb.id="cb-on-sky";lab.style.cssText="display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap";\n'
+    js += '  lab.appendChild(cb);lab.appendChild(document.createTextNode(TX.ov_opacity));\n'
+    js += '  slot.style.cssText="display:flex;align-items:center;flex:1";bar.appendChild(lab);bar.appendChild(slot);\n'
+    js += '  cb.addEventListener("change",function(){\n'
+    js += '    if(cb.checked)_placeSkyImg(f,imgUrl,slot);else{_removeSkyImg();slot.textContent="";}\n'
+    js += '  });\n'
     js += '  ov.style.display="block";\n'
     js += '}\n'
 
@@ -428,7 +445,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '    +"<tr><td style=\'color:#aaa;padding:2px 8px 2px 0\'>Solver</td><td style=\'color:#fff\'>"+f.solver+"</td></tr>"\n'
     js += '    +"<tr><td style=\'color:#aaa;padding:2px 8px 2px 0\'>Solved</td><td style=\'color:#fff\'>"+f.solved_at+"</td></tr>"\n'
     js += '    +"<tr><td style=\'color:#aaa;padding:2px 8px 2px 0\'>Quality</td><td style=\'color:#fff\'>"+(f.score||"N/A")+"</td></tr>"\n'
-    js += '    +"</table>"+btn+hideBtn+"</div>";\n'
+    js += '    +"</table>"+btn+(ONE?"":hideBtn)+"</div>";\n'
     js += '  pop.style.display="block";\n'
     js += '}\n'
 
@@ -567,6 +584,25 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '  });\n'
     js += '}\n'
 
+    # "Open in Aladin" of a session: that one only, its image already open
+    js += 'function _showOne(){\n'
+    js += '  var ra=parseFloat(ONE.get("ra")),dec=parseFloat(ONE.get("dec")),info=document.getElementById("info");\n'
+    js += '  if(isNaN(ra)||isNaN(dec)){ra=0;dec=0;}\n'
+    js += '  AL.gotoRaDec(ra,dec);AL.setFov(parseFloat(ONE.get("fov"))||3);\n'
+    js += '  var q="?entry_type="+encodeURIComponent(ONE.get("entry_type"))+"&entry_id="+encodeURIComponent(ONE.get("entry_id"));\n'
+    js += '  var url="/skymap_image"+q,name=ONE.get("name")||"";\n'
+    js += '  fetch(SERVER+"/skymap_session"+q).then(function(r){return r.json();}).then(function(f){\n'
+    js += '    info.textContent=(name||(f?f.label:""))+"  RA "+(f?f.ra:ra).toFixed(4)+"  Dec "+(f?f.dec:dec).toFixed(4);\n'
+    js += '    if(!f){\n'                    # not solved: its image, nothing on the sky
+    js += '      _showImgPanel({label:name,color:"#888888",entry_type:null},SERVER+url);return;\n'
+    js += '    }\n'
+    js += '    f.hidden=false;f.img_url=url;f.base_folder="";\n'
+    js += '    SD={};_addFootprint(f,0,AL);info.textContent=f.label+"  RA "+f.ra.toFixed(4)+"  Dec "+f.dec.toFixed(4);\n'
+    js += '    loadImg(0);\n'
+    js += '    if(_selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\n'
+    js += '  }).catch(function(e){info.textContent="Error: "+e;});\n'
+    js += '}\n'
+
     js += 'function initAL(){\n'
     js += '  if(typeof A==="undefined"){setTimeout(initAL,200);return;}\n'
     js += '  A.init.then(_pickSurvey).then(function(SURVEY){\n'
@@ -584,6 +620,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '      if(!e.target.closest("#dw-popup"))closePopup();\n'
     js += '    });\n'
     js += '    document.getElementById("info").textContent="Loading...";\n'
+    js += '    if(ONE){_showOne();return;}\n'
     js += '    fetch(SERVER+"/skymap_data").then(function(r){return r.json();})\n'
     js += '    .then(function(fps){\n'
     js += '      ALL=fps;\n'
@@ -622,7 +659,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     # ── HTML ──────────────────────────────────────────────────────────────────
     html  = '<!DOCTYPE html>\n<html>\n<head>\n'
     html += '<meta charset="utf-8"/>\n'
-    html += '<title>Dwarfium Sky Map</title>\n'
+    html += '<title>' + ('Dwarfium - Aladin' if single else 'Dwarfium Sky Map') + '</title>\n'
     html += '<link rel="stylesheet" href="' + ALADIN_LOCAL_CSS + '"/>\n'
     html += '<style>\n' + css + '</style>\n'
     html += '</head>\n<body>\n'
@@ -636,6 +673,12 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     html += '  <label title="' + _html_attr(t('sky_map_best_only_hint')) + '"><input id="cb-best" type="checkbox"/> ' + _html_text(t('sky_map_best_only')) + '</label>\n'
     html += '  <label><input id="cb-hidden" type="checkbox"/> ' + _html_text(t('sky_map_show_hidden')) + '</label>\n'
     html += '</div>\n'
+    if single:
+        html += '<style>#btn-sessions,#btn-close-list,#toolbar label{display:none!important}</style>\n'
+        html += '<script>(function(){var p=new URLSearchParams(location.search),a=document.createElement("a");\n'
+        html += 'a.target="_blank";a.rel="noopener";a.textContent="ESASky \u2197";a.style.cssText="color:#8cf;text-decoration:none;font-size:13px;white-space:nowrap";\n'
+        html += 'a.href="https://sky.esa.int/esasky/?target="+encodeURIComponent(p.get("ra")+" "+p.get("dec"))+"&fov="+encodeURIComponent(p.get("fov")||"3")+"&hips="+encodeURIComponent("DSS2 color");\n'
+        html += 'document.getElementById("toolbar").appendChild(a);})();</script>\n'
     html += '<div id="session-list"></div>\n'
     html += '<div id="dw-popup" style="display:none"></div>\n'
     html += '<div id="aladin-lite-div" style="width:100vw;height:100vh;"></div>\n'
@@ -644,15 +687,65 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     return html
 
 
+def register_session_routes():
+    """Registers (once) the routes that the Sky Map and "Open in Aladin" share."""
+    if any(getattr(x, 'path', '') == '/skymap_overlay' for x in app.routes):
+        return
+    from fastapi import Response, Query
+    from fastapi.responses import JSONResponse, FileResponse
+
+    @app.get('/skymap_overlay', include_in_schema=False)
+    async def skymap_overlay(entry_type: str = Query(''), entry_id: int = Query(0)):
+        """Where the session's image goes on the map (api/sky_map_overlay.py)."""
+        def _get():
+            from api.dwarf_backup_db import DB_NAME, connect_db, close_db
+            c = connect_db(DB_NAME)
+            try:
+                return sky_map_overlay.overlay(c, entry_type, entry_id)
+            finally:
+                close_db(c)
+        return JSONResponse(content=await asyncio.to_thread(_get))
+
+    @app.get('/skymap_resolve', include_in_schema=False)
+    async def skymap_resolve(name: str = Query('')):
+        """An object name to its position (SIMBAD and its mirror, else VSX)."""
+        name = name.strip()
+        found = await asyncio.to_thread(_resolve_name, name) if name else None
+        if not found:
+            return JSONResponse(content={'ok': False})
+        return JSONResponse(content={'ok': True, **found})
+
+    @app.get('/skymap_session', include_in_schema=False)
+    async def skymap_session(entry_type: str = Query(''), entry_id: int = Query(0)):
+        """One session for "Open in Aladin": as in /skymap_data when it is
+        solved, else only its image."""
+        fps = await asyncio.to_thread(session_footprints, (entry_type, entry_id))
+        return JSONResponse(content=fps[0] if fps else None)
+
+    @app.get('/skymap_image', include_in_schema=False)
+    async def skymap_image(entry_type: str = Query(''), entry_id: int = Query(0)):
+        """The image of a session (its preview in "Open in Aladin")."""
+        def _get():
+            from api.dwarf_backup_db import DB_NAME, connect_db, close_db
+            c = connect_db(DB_NAME)
+            try:
+                return sky_map_overlay.session_image(c, entry_type, entry_id)
+            finally:
+                close_db(c)
+        path = await asyncio.to_thread(_get)
+        return FileResponse(path) if path else Response(status_code=404)
+
+
 def _register_skymap_route(footprints, ra_mean, dec_mean, server_url):
     from fastapi import Response, Query
     _ensure_aladin_static()
     from fastapi.responses import JSONResponse
 
+    register_session_routes()
     html  = _build_aladin_html(footprints, ra_mean, dec_mean, server_url)
     app.routes[:] = [r for r in app.routes
                       if getattr(r, 'path', '') not in
-                      ('/skymap_view', '/skymap_setbase', '/skymap_data', '/skymap_hide', '/skymap_resolve', '/skymap_overlay')]
+                      ('/skymap_view', '/skymap_setbase', '/skymap_data', '/skymap_hide')]
     _html = html
     _fps  = footprints
 
@@ -684,32 +777,164 @@ def _register_skymap_route(footprints, ra_mean, dec_mean, server_url):
                 f['hidden'] = bool(hidden)
         return JSONResponse(content={'ok': True})
 
-    @app.get('/skymap_overlay', include_in_schema=False)
-    async def skymap_overlay(entry_type: str = Query(''), entry_id: int = Query(0)):
-        """Where the session's image goes on the map (api/sky_map_overlay.py)."""
-        def _get():
-            from api.dwarf_backup_db import DB_NAME, connect_db, close_db
-            c = connect_db(DB_NAME)
-            try:
-                return sky_map_overlay.overlay(c, entry_type, entry_id)
-            finally:
-                close_db(c)
-        return JSONResponse(content=await asyncio.to_thread(_get))
-
-    @app.get('/skymap_resolve', include_in_schema=False)
-    async def skymap_resolve(name: str = Query('')):
-        """An object name to its position (SIMBAD and its mirror, else VSX)."""
-        name = name.strip()
-        found = await asyncio.to_thread(_resolve_name, name) if name else None
-        if not found:
-            return JSONResponse(content={'ok': False})
-        return JSONResponse(content={'ok': True, **found})
-
     @app.get('/skymap_setbase', include_in_schema=False)
     async def skymap_setbase(base: str = Query('')):
         if base:
             set_base_folder(base)
         return Response(content='ok', media_type='text/plain')
+
+
+def session_footprints(only=None, limit=None):
+    """Blocking. The solved sessions as the map shows them (outline, position,
+    image...); only: (entry_type, entry_id) of a single session."""
+    import traceback
+    from api.dwarf_backup_db import DB_NAME, connect_db, close_db
+    try:
+        c    = connect_db(DB_NAME)
+        try:
+            rows = get_wcs_sessions(c)
+            # Hidden from the map by the user (api/sky_map_hidden.py)
+            hidden = sky_map_hidden.hidden_entries(c)
+        finally:
+            close_db(c)
+    except Exception as e:
+        print(f'[sky_map] DB error: {e}\n{traceback.format_exc()}')
+        return []
+    if only:
+        rows = [r for r in rows if (r[0], r[1]) == tuple(only)]
+    if limit:
+        rows = rows[:limit]
+
+    # ── Grouper par (entry_type, entry_id) ────────────────────────────
+    try:
+        from collections import defaultdict
+        groups = defaultdict(lambda: {'panel0': None, 'panels': []})
+        for r in rows:
+            (entry_type, entry_id, panel_num, ra, dec, ps, orient, solver, solved_at,
+             obj, sdir, score, image_path, location,
+             crval1, crval2, cd1_1, cd1_2, cd2_1, cd2_2, crpix1, crpix2,
+             dwarf_name) = r
+            key = (entry_type, entry_id)
+            if panel_num == 0:
+                groups[key]['panel0'] = r
+            else:
+                groups[key]['panels'].append(r)
+    except Exception as e:
+        print(f'[sky_map] grouping error (row count={len(rows)}, cols={len(rows[0]) if rows else 0}): {e}\n{traceback.format_exc()}')
+        return []
+
+    GENERIC = {'mosaic_unknown', 'unknown', 'manual', ''}
+
+    fps = []
+    for (entry_type, entry_id), g in groups.items():
+        panel0  = g['panel0']
+        panels  = g['panels']   # panel_num > 0, sorted by panel_num
+
+        # ── Choisir la row de référence pour les métadonnées ──────────
+        # Mosaïque brute (panels seuls) → utiliser le panel du milieu
+        # Sinon → utiliser panel0
+        if panels and not panel0:
+            ref = panels[len(panels) // 2]
+        else:
+            ref = panel0
+
+        if ref is None:
+            continue
+
+        (_, _, _, ra, dec, ps, orient, solver, solved_at,
+         obj, sdir, score, image_path, location,
+         crval1, crval2, cd1_1, cd1_2, cd2_1, cd2_2, crpix1, crpix2,
+         dwarf_name) = ref
+
+        is_mosaic = '_MOSAIC_' in (sdir or '').upper()
+
+        # ── Calculer le footprint ─────────────────────────────────────
+        if panels:
+            # Mosaïque brute : bounding box réel depuis les coins des panels résolus
+            panel_rows = [(r[3], r[4], r[5], r[6]) for r in panels]
+            corners, ra_c, dec_c = _bbox_from_panel_rows(panel_rows)
+            if corners is None:
+                continue
+            # Centre réel : panel0 s'il existe (résolu sur panel du milieu)
+            # sinon centre géométrique du bbox
+            if panel0 is not None:
+                ra_c  = round(float(panel0[3]), 4)
+                dec_c = round(float(panel0[4]), 4)
+            n_panels = len(panels)
+        else:
+            # Session normale ou mosaïque restichée : footprint du WCS global
+            wcs = {'solver': solver, 'crval1': crval1, 'crval2': crval2, 'crpix1': crpix1, 'crpix2': crpix2,
+                   'cd1_1': cd1_1, 'cd1_2': cd1_2, 'cd2_1': cd2_1, 'cd2_2': cd2_2}
+            size = None
+            if solver != 'astap' and crpix1 is not None:
+                # Nova: CRVAL is not the centre, the image's size is needed
+                size = _session_image_size(image_path, location) or _image_size_from_plate_scale(ps)
+                size = size if size[0] else None
+            exact = sky_map_overlay.footprint(wcs, size)
+            if exact:
+                corners, (ra, dec) = exact[:4], exact[4]
+            else:
+                corners = _footprint_corners(ra, dec, ps, orient)
+            if corners is None:
+                continue
+            ra_c  = round(float(ra), 4)
+            dec_c = round(float(dec), 4)
+            n_panels = 1
+
+        label = obj if obj.lower() not in GENERIC else _strip_dwarf_prefix(sdir)
+
+        img_url     = None
+        base_folder = None
+        if image_path:
+            full_path = image_path.replace('/', os.sep).replace('\\', os.sep)
+            if path_exists(full_path):
+                base_folder = str(os.path.dirname(location))
+                img_url     = build_preview_url(get_relative_file_path(base_folder, full_path))
+            else:
+                drive = location or ''
+                if drive:
+                    full_path2 = os.path.join(drive, image_path.replace('/', os.sep))
+                    if path_exists(full_path2):
+                        base_folder = str(os.path.dirname(full_path2))
+                        img_url     = build_preview_url(os.path.basename(full_path2))
+
+        naxis1, naxis2 = _image_size_from_plate_scale(ps)
+
+        fps.append({
+            'entry_type': entry_type,
+            'entry_id':   entry_id,
+            # Hidden by the user; the object, for "best session per object"
+            'hidden':     (entry_type, int(entry_id)) in hidden,
+            'obj_key':    label.strip().casefold(),
+            'corners':    corners,
+            'ra':         ra_c,
+            'dec':        dec_c,
+            'label':      label[:50],
+            'solver':     solver or '?',
+            'solved_at':  solved_at[:10] if solved_at else '?',
+            'score':      int(score) if score else 0,
+            'color':      _quality_color(score),
+            'scale':      str(round(ps, 2)) if ps else '?',
+            'orientation': round(float(orient), 1) if orient is not None else 0,
+            'type':       entry_type,
+            'img_url':    img_url,
+            'base_folder': base_folder or '',
+            'is_mosaic':  is_mosaic,
+            'n_panels':   n_panels,
+            'crval1':  round(crval1, 6) if crval1 else None,
+            'crval2':  round(crval2, 6) if crval2 else None,
+            'cd1_1':   round(cd1_1, 8) if cd1_1 else None,
+            'cd1_2':   round(cd1_2, 8) if cd1_2 else None,
+            'cd2_1':   round(cd2_1, 8) if cd2_1 else None,
+            'cd2_2':   round(cd2_2, 8) if cd2_2 else None,
+            'crpix1':  round(crpix1, 2) if crpix1 else None,
+            'crpix2':  round(crpix2, 2) if crpix2 else None,
+            'naxis1':  naxis1 or 3840,
+            'naxis2':  naxis2 or 2160,
+            'dwarf_name': dwarf_name or 'Unknown',
+        })
+
+    return fps
 
 
 # ── NiceGUI component ─────────────────────────────────────────────────────────
@@ -1110,154 +1335,8 @@ def show_sky_map_wcs(conn=None, height='700px', limit=None):
     # ── Calcul en arrière-plan ────────────────────────────────────────────────
     async def _prepare():
         from nicegui import run
-        from api.dwarf_backup_db import DB_NAME, connect_db, close_db
-        import traceback
 
-        def _compute():
-            try:
-                c    = connect_db(DB_NAME)
-                rows = get_wcs_sessions(c)
-                if limit:
-                    rows = rows[:limit]
-                # Hidden from the map by the user (api/sky_map_hidden.py)
-                hidden = sky_map_hidden.hidden_entries(c)
-                close_db(c)
-            except Exception as e:
-                print(f'[sky_map] DB error: {e}\n{traceback.format_exc()}')
-                return []
-
-            # ── Grouper par (entry_type, entry_id) ────────────────────────────
-            try:
-                from collections import defaultdict
-                groups = defaultdict(lambda: {'panel0': None, 'panels': []})
-                for r in rows:
-                    (entry_type, entry_id, panel_num, ra, dec, ps, orient, solver, solved_at,
-                     obj, sdir, score, image_path, location,
-                     crval1, crval2, cd1_1, cd1_2, cd2_1, cd2_2, crpix1, crpix2,
-                     dwarf_name) = r
-                    key = (entry_type, entry_id)
-                    if panel_num == 0:
-                        groups[key]['panel0'] = r
-                    else:
-                        groups[key]['panels'].append(r)
-            except Exception as e:
-                print(f'[sky_map] grouping error (row count={len(rows)}, cols={len(rows[0]) if rows else 0}): {e}\n{traceback.format_exc()}')
-                return []
-
-            GENERIC = {'mosaic_unknown', 'unknown', 'manual', ''}
-
-            fps = []
-            for (entry_type, entry_id), g in groups.items():
-                panel0  = g['panel0']
-                panels  = g['panels']   # panel_num > 0, sorted by panel_num
-
-                # ── Choisir la row de référence pour les métadonnées ──────────
-                # Mosaïque brute (panels seuls) → utiliser le panel du milieu
-                # Sinon → utiliser panel0
-                if panels and not panel0:
-                    ref = panels[len(panels) // 2]
-                else:
-                    ref = panel0
-
-                if ref is None:
-                    continue
-
-                (_, _, _, ra, dec, ps, orient, solver, solved_at,
-                 obj, sdir, score, image_path, location,
-                 crval1, crval2, cd1_1, cd1_2, cd2_1, cd2_2, crpix1, crpix2,
-                 dwarf_name) = ref
-
-                is_mosaic = '_MOSAIC_' in (sdir or '').upper()
-
-                # ── Calculer le footprint ─────────────────────────────────────
-                if panels:
-                    # Mosaïque brute : bounding box réel depuis les coins des panels résolus
-                    panel_rows = [(r[3], r[4], r[5], r[6]) for r in panels]
-                    corners, ra_c, dec_c = _bbox_from_panel_rows(panel_rows)
-                    if corners is None:
-                        continue
-                    # Centre réel : panel0 s'il existe (résolu sur panel du milieu)
-                    # sinon centre géométrique du bbox
-                    if panel0 is not None:
-                        ra_c  = round(float(panel0[3]), 4)
-                        dec_c = round(float(panel0[4]), 4)
-                    n_panels = len(panels)
-                else:
-                    # Session normale ou mosaïque restichée : footprint du WCS global
-                    wcs = {'solver': solver, 'crval1': crval1, 'crval2': crval2, 'crpix1': crpix1, 'crpix2': crpix2,
-                           'cd1_1': cd1_1, 'cd1_2': cd1_2, 'cd2_1': cd2_1, 'cd2_2': cd2_2}
-                    size = None
-                    if solver != 'astap' and crpix1 is not None:
-                        # Nova: CRVAL is not the centre, the image's size is needed
-                        size = _session_image_size(image_path, location) or _image_size_from_plate_scale(ps)
-                        size = size if size[0] else None
-                    exact = sky_map_overlay.footprint(wcs, size)
-                    if exact:
-                        corners, (ra, dec) = exact[:4], exact[4]
-                    else:
-                        corners = _footprint_corners(ra, dec, ps, orient)
-                    if corners is None:
-                        continue
-                    ra_c  = round(float(ra), 4)
-                    dec_c = round(float(dec), 4)
-                    n_panels = 1
-
-                label = obj if obj.lower() not in GENERIC else _strip_dwarf_prefix(sdir)
-
-                img_url     = None
-                base_folder = None
-                if image_path:
-                    full_path = image_path.replace('/', os.sep).replace('\\', os.sep)
-                    if path_exists(full_path):
-                        base_folder = str(os.path.dirname(location))
-                        img_url     = build_preview_url(get_relative_file_path(base_folder, full_path))
-                    else:
-                        drive = location or ''
-                        if drive:
-                            full_path2 = os.path.join(drive, image_path.replace('/', os.sep))
-                            if path_exists(full_path2):
-                                base_folder = str(os.path.dirname(full_path2))
-                                img_url     = build_preview_url(os.path.basename(full_path2))
-
-                naxis1, naxis2 = _image_size_from_plate_scale(ps)
-
-                fps.append({
-                    'entry_type': entry_type,
-                    'entry_id':   entry_id,
-                    # Hidden by the user; the object, for "best session per object"
-                    'hidden':     (entry_type, int(entry_id)) in hidden,
-                    'obj_key':    label.strip().casefold(),
-                    'corners':    corners,
-                    'ra':         ra_c,
-                    'dec':        dec_c,
-                    'label':      label[:50],
-                    'solver':     solver or '?',
-                    'solved_at':  solved_at[:10] if solved_at else '?',
-                    'score':      int(score) if score else 0,
-                    'color':      _quality_color(score),
-                    'scale':      str(round(ps, 2)) if ps else '?',
-                    'orientation': round(float(orient), 1) if orient is not None else 0,
-                    'type':       entry_type,
-                    'img_url':    img_url,
-                    'base_folder': base_folder or '',
-                    'is_mosaic':  is_mosaic,
-                    'n_panels':   n_panels,
-                    'crval1':  round(crval1, 6) if crval1 else None,
-                    'crval2':  round(crval2, 6) if crval2 else None,
-                    'cd1_1':   round(cd1_1, 8) if cd1_1 else None,
-                    'cd1_2':   round(cd1_2, 8) if cd1_2 else None,
-                    'cd2_1':   round(cd2_1, 8) if cd2_1 else None,
-                    'cd2_2':   round(cd2_2, 8) if cd2_2 else None,
-                    'crpix1':  round(crpix1, 2) if crpix1 else None,
-                    'crpix2':  round(crpix2, 2) if crpix2 else None,
-                    'naxis1':  naxis1 or 3840,
-                    'naxis2':  naxis2 or 2160,
-                    'dwarf_name': dwarf_name or 'Unknown',
-                })
-
-            return fps
-
-        footprints = await run.io_bound(_compute)
+        footprints = await run.io_bound(session_footprints, None, limit)
 
         if not footprints:
             try:
