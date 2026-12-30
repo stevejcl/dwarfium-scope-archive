@@ -8,7 +8,7 @@ its size, and its row order. No plate solving here.
 import math
 import os
 
-from api.drive_access import path_isfile
+from api.drive_access import network_drive_offline, path_isfile
 from api.dwarf_backup_fct import win_long_path
 
 
@@ -231,7 +231,8 @@ def session_image(conn, entry_type, entry_id):
 
 def overlay(conn, entry_type, entry_id):
     """{'ok': True, 'wcs': {...}} of a session's image, or {'ok': False, 'reason'}:
-    'not_solved' (or a raw mosaic, solved tile by tile), 'no_image', 'framing'."""
+    'not_solved' (or a raw mosaic, solved tile by tile), 'offline', 'no_image',
+    'framing'."""
     cols = ('solver',) + _KEYS
     r = conn.execute(f"SELECT {', '.join(cols)} FROM SessionWCS "
                      "WHERE entry_type = ? AND entry_id = ? AND panel_num = 0", (entry_type, entry_id)).fetchone()
@@ -240,11 +241,11 @@ def overlay(conn, entry_type, entry_id):
     row = dict(zip(cols, r))
     p = _session_paths(conn, entry_type, entry_id)
     jpg_path = os.path.join(p[0] or '', p[1]) if p and p[1] else None
-    if not jpg_path or not path_isfile(jpg_path):
-        return {'ok': False, 'reason': 'no_image'}
-    jpg = image_size(jpg_path)
+    if jpg_path and network_drive_offline(jpg_path):
+        return {'ok': False, 'reason': 'offline', 'detail': p[0] or jpg_path}
+    jpg = image_size(jpg_path) if jpg_path and path_isfile(jpg_path) else None
     if not jpg:
-        return {'ok': False, 'reason': 'no_image'}
+        return {'ok': False, 'reason': 'no_image', 'detail': jpg_path}
     fits_path = os.path.join(p[0] or '', p[2]) if p[2] else None
     if fits_path and not path_isfile(fits_path):
         fits_path = None

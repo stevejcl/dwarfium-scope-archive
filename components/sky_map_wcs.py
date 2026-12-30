@@ -250,6 +250,7 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url, single=False):
         'show_hidden': t('sky_map_show_hidden'),
         'ov_opacity': t('sky_map_ov_opacity'), 'ov_placing': t('sky_map_ov_placing'), 'ov_unsolved': t('sky_map_ov_unsolved'), 'ov_not_solved': t('sky_map_ov_not_solved'),
         'ov_no_image': t('sky_map_ov_no_image'), 'ov_framing': t('sky_map_ov_framing'),
+        'ov_offline': t('sky_map_ov_offline'), 'ov_load': t('sky_map_ov_load'),
         'hide': t('sky_map_hide'), 'unhide': t('sky_map_unhide'),
     }, ensure_ascii=False)
     # The ES module is imported by a classic script, so the functions stay
@@ -358,14 +359,14 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url, single=False):
     js += '  .then(function(r){return r.json();}).then(function(res){\n'
     js += '    if(gen!==_skyGen)return;\n'
     js += '    if(!res.ok){fail(res.reason,res.detail);return;}\n'
-    js += '    var im=A.image(imgUrl,{name:f.label,imgFormat:/\\.png(\\?|$)/i.test(imgUrl)?"png":"jpeg",wcs:res.wcs,errorCallback:function(){fail("no_image");}});\n'
+    js += '    var im=A.image(imgUrl,{name:f.label,imgFormat:/\\.png(\\?|$)/i.test(imgUrl)?"png":"jpeg",wcs:res.wcs,errorCallback:function(e){fail("load",e&&(e.message||(typeof e==="string"?e:"")));}});\n'
     js += '    AL.setOverlayImageLayer(im,"session-image");\n'
     js += '    if(_selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\n'
     js += '    var lab=document.createElement("span");lab.textContent=TX.ov_opacity;\n'
     js += '    var s=document.createElement("input");s.type="range";s.min=0;s.max=100;s.value=100;s.id="sky-img-opacity";s.style.flex="1";\n'
     js += '    s.addEventListener("input",function(){im.setOpacity(s.value/100);});\n'
     js += '    bar.textContent="";if(!ONE)bar.appendChild(lab);bar.appendChild(s);\n'
-    js += '  }).catch(function(){fail("no_image");});\n'
+    js += '  }).catch(function(e){fail("load",e&&e.message);});\n'
     js += '}\n'
 
     js += 'var _previewZoom=400;\n'

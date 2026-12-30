@@ -1279,6 +1279,8 @@ TRANSLATIONS: dict[str, str] = {
     "sky_map_ov_unsolved":          "Not placed on the map: this session has no plate solving yet.",
     "sky_map_ov_not_solved":        "Not placed on the map: this mosaic was solved tile by tile.",
     "sky_map_ov_no_image":          "Not placed on the map: image not found.",
+    "sky_map_ov_offline":           "Not placed on the map: the network drive did not answer, try again in a moment.",
+    "sky_map_ov_load":              "Not placed on the map: the image could not be loaded.",
     "sky_map_ov_placing":           "Placing the image on the map...",
     "sky_map_ov_framing":           "Not placed on the map: the image and the solved FITS don't have the same framing, and their stars could not be matched.",
     "sky_map_hidden_done":           "Hidden from the Sky Map (still solved: not solved again by the next scan)",
