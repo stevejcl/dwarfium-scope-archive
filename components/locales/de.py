@@ -739,6 +739,10 @@ TRANSLATIONS: dict[str, str] = {
     "use_plate_solving":            "Use plate solving (ignore the goto coordinates)",  # TODO
     "plate_solving_running":        "Blind plate solving in progress (can take a few minutes)…",  # TODO
     "plate_solving_existing":       "Existing plate solving ({solver}, {date})",  # TODO
+    "plate_solving_redo":           "Astrometrie wiederholen",
+    "plate_solving_redo_hint":      "Löst das Bild erneut und ersetzt die vorhandene Lösung. Schlägt dies fehl, bleibt die vorhandene erhalten.",
+    "plate_solving_redone":         "Astrometrie wiederholt",
+    "plate_solving_kept":           "vorhandene Lösung bleibt erhalten.",
     "plate_solved_position":        "📐 Solved position: RA {ra}, DEC {dec} — {offset}° from the goto coordinates",  # TODO
     "solve_err_not_found":          "Session not found.",  # TODO
     "solve_err_mosaic":             "Raw mosaic: solved panel by panel by the astrometry scan.",  # TODO
