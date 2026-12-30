@@ -233,6 +233,8 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     texts = json.dumps({
         'best': t('sky_map_best_only'), 'best_hint': t('sky_map_best_only_hint'),
         'show_hidden': t('sky_map_show_hidden'),
+        'ov_opacity': t('sky_map_ov_opacity'), 'ov_not_solved': t('sky_map_ov_not_solved'),
+        'ov_no_image': t('sky_map_ov_no_image'), 'ov_framing': t('sky_map_ov_framing'),
         'hide': t('sky_map_hide'), 'unhide': t('sky_map_unhide'),
     }, ensure_ascii=False)
     # The ES module is imported by a classic script, so the functions stay
@@ -328,12 +330,29 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '  });\n'
     js += '}\n'
 
+    # The image on the sky itself, at its place, size and angle
+    js += 'function _removeSkyImg(){if(AL)try{AL.removeImageLayer("session-image");}catch(e){}}\n'
+    js += 'function _placeSkyImg(f,imgUrl,bar){\n'
+    js += '  _removeSkyImg();\n'
+    js += '  fetch(SERVER+"/skymap_overlay?entry_type="+encodeURIComponent(f.entry_type)+"&entry_id="+f.entry_id)\n'
+    js += '  .then(function(r){return r.json();}).then(function(res){\n'
+    js += '    if(!res.ok){bar.textContent=TX["ov_"+res.reason]||res.reason;return;}\n'
+    js += '    var im=A.image(imgUrl,{name:f.label,imgFormat:"jpeg",wcs:res.wcs});\n'
+    js += '    AL.setOverlayImageLayer(im,"session-image");\n'
+    js += '    if(_selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\n'
+    js += '    var lab=document.createElement("span");lab.textContent=TX.ov_opacity;\n'
+    js += '    var s=document.createElement("input");s.type="range";s.min=0;s.max=100;s.value=100;s.id="sky-img-opacity";s.style.flex="1";\n'
+    js += '    s.addEventListener("input",function(){im.setOpacity(s.value/100);});\n'
+    js += '    bar.textContent="";bar.appendChild(lab);bar.appendChild(s);\n'
+    js += '  });\n'
+    js += '}\n'
+
     js += 'var _previewZoom=400;\n'
     js += 'function _showImgPanel(f,imgUrl){\n'
     js += '  _previewZoom=400;\n'
     js += '  var ov=document.getElementById("dw-img-overlay");\n'
     js += '  if(!ov){ov=document.createElement("div");ov.id="dw-img-overlay";document.body.appendChild(ov);}\n'
-    js += '  var closeBtn="<span onclick=\'document.getElementById(\\"dw-img-overlay\\").style.display=\\"none\\";if(window._selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\'"\n'
+    js += '  var closeBtn="<span onclick=\'document.getElementById(\\"dw-img-overlay\\").style.display=\\"none\\";_removeSkyImg();if(window._selectOv){AL.removeOverlay(_selectOv);_selectOv=null;}\'"\n'
     js += '    +" style=\'cursor:pointer;color:#aaa;font-size:18px;padding-left:10px\'>X</span>";\n'
     js += '  var rotBtn="<span onclick=\'_imgRotation=(_imgRotation+90)%360;var img=document.getElementById(\\"preview-img\\");if(img)img.style.transform=\\"rotate(\\"+_imgRotation+\\"deg)\\";\'"\n'
     js += '    +" style=\'cursor:pointer;color:#aaa;font-size:16px;padding-left:8px;user-select:none\' title=\'Rotate 90°\'>&#8635;</span>";\n'
@@ -354,6 +373,10 @@ def _build_aladin_html(footprints, ra_mean, dec_mean, server_url):
     js += '    +"padding:8px;max-width:95vw;box-shadow:0 4px 16px rgba(0,0,0,.8)";\n'
     js += '  ov.innerHTML=header;\n'
     js += '  ov.appendChild(img);\n'
+    js += '  var bar=document.createElement("div");\n'
+    js += '  bar.style.cssText="display:flex;align-items:center;gap:8px;color:#ccc;font-size:12px;margin-top:6px";\n'
+    js += '  ov.appendChild(bar);\n'
+    js += '  _placeSkyImg(f,imgUrl,bar);\n'
     js += '  ov.style.display="block";\n'
     js += '}\n'
 
@@ -616,7 +639,7 @@ def _register_skymap_route(footprints, ra_mean, dec_mean, server_url):
     html  = _build_aladin_html(footprints, ra_mean, dec_mean, server_url)
     app.routes[:] = [r for r in app.routes
                       if getattr(r, 'path', '') not in
-                      ('/skymap_view', '/skymap_setbase', '/skymap_data', '/skymap_hide', '/skymap_resolve')]
+                      ('/skymap_view', '/skymap_setbase', '/skymap_data', '/skymap_hide', '/skymap_resolve', '/skymap_overlay')]
     _html = html
     _fps  = footprints
 
@@ -647,6 +670,19 @@ def _register_skymap_route(footprints, ra_mean, dec_mean, server_url):
             if f.get('entry_type') == entry_type and f.get('entry_id') == entry_id:
                 f['hidden'] = bool(hidden)
         return JSONResponse(content={'ok': True})
+
+    @app.get('/skymap_overlay', include_in_schema=False)
+    async def skymap_overlay(entry_type: str = Query(''), entry_id: int = Query(0)):
+        """Where the session's image goes on the map (api/sky_map_overlay.py)."""
+        def _get():
+            from api.dwarf_backup_db import DB_NAME, connect_db, close_db
+            from api.sky_map_overlay import overlay
+            c = connect_db(DB_NAME)
+            try:
+                return overlay(c, entry_type, entry_id)
+            finally:
+                close_db(c)
+        return JSONResponse(content=await asyncio.to_thread(_get))
 
     @app.get('/skymap_resolve', include_in_schema=False)
     async def skymap_resolve(name: str = Query('')):
