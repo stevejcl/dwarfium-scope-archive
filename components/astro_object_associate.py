@@ -279,6 +279,8 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     solve_spinner = ui.spinner(size="md")
                     solve_spinner.set_visibility(False)
                     solve_status = ui.label("").classes("text-sm text-gray-500")
+                    redo_btn = ui.button(t("plate_solving_redo"), icon="refresh").props("color=primary flat dense")
+                    redo_btn.tooltip(t("plate_solving_redo_hint"))
 
             no_dso_label = ui.label(t("no_nearby_dso")).classes('text-red-600')
             no_dso_label.set_visibility(not objects)
@@ -314,31 +316,64 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
             table.on('add_dso', on_add_dso)
 
             if solve_entry and dso_catalog:
-                async def use_plate_solving():
-                    from nicegui import run
-                    from api.session_solve import get_solved_position, solve_session_blind
-                    entry_type, entry_id = solve_entry
+                from nicegui import run
+                from api.session_solve import get_solved_position, solve_session_blind
+                entry_type, entry_id = solve_entry
+
+                def existing_text(position):
+                    return t("plate_solving_existing", solver=position["solver"] or "?",
+                             date=(position["solved_at"] or "")[:10])
+
+                def show_existing():
+                    """The stored solution, if any, and the button to redo it."""
                     position = get_solved_position(conn, entry_type, entry_id)
+                    solve_status.set_text(existing_text(position) if position else "")
+                    redo_btn.set_visibility(bool(position))
+                    return position
+
+                async def solve():
+                    """Blind solve (the goto RA/DEC is not trusted): the new position,
+                    or None. The stored solution is only replaced on success."""
+                    previous = get_solved_position(conn, entry_type, entry_id)
+                    db_path = get_db_path(conn)
+                    solve_btn.disable()
+                    redo_btn.disable()
+                    solve_spinner.set_visibility(True)
+                    solve_status.set_text(t("plate_solving_running"))
+                    try:
+                        res = await run.io_bound(solve_session_blind, db_path, entry_type, entry_id)
+                    except Exception as e:
+                        res = {"ok": False, "error": "solve_err_failed", "detail": str(e)}
+                    finally:
+                        solve_spinner.set_visibility(False)
+                        solve_btn.enable()
+                        redo_btn.enable()
+                    if res["ok"]:
+                        return res["position"]
+                    text = t(res["error"]) + (f" ({res['detail']})" if res["detail"] else "")
+                    if previous:
+                        text += " — " + t("plate_solving_kept") + " " + existing_text(previous)
+                    solve_status.set_text(text)
+                    ui.notify(t(res["error"]), type="negative")
+                    return None
+
+                async def use_plate_solving():
+                    position = show_existing()
                     if not position:
-                        # No plate solving yet: blind solve (the goto RA/DEC is not trusted)
-                        db_path = get_db_path(conn)
-                        solve_btn.disable()
-                        solve_spinner.set_visibility(True)
-                        solve_status.set_text(t("plate_solving_running"))
-                        try:
-                            res = await run.io_bound(solve_session_blind, db_path, entry_type, entry_id)
-                        finally:
-                            solve_spinner.set_visibility(False)
-                            solve_btn.enable()
-                        if not res["ok"]:
-                            solve_status.set_text(t(res["error"]) + (f" ({res['detail']})" if res["detail"] else ""))
-                            ui.notify(t(res["error"]), type="negative")
-                            return
-                        position = res["position"]
-                        solve_status.set_text("")
-                    else:
-                        solve_status.set_text(t("plate_solving_existing", solver=position["solver"] or "?",
-                                                date=(position["solved_at"] or "")[:10]))
+                        position = await solve()
+                        if position:
+                            show_existing()
+                    if position:
+                        show_position(position)
+
+                async def redo_plate_solving():
+                    position = await solve()
+                    if position:
+                        show_existing()
+                        show_position(position)
+                        ui.notify(t("plate_solving_redone"), type="positive")
+
+                def show_position(position):
                     pos["ra"], pos["dec"] = position["ra_deg"], position["dec_deg"]
                     offset = angular_sep_deg(ra, dec, pos["ra"], pos["dec"])
                     solved_label.set_text(t("plate_solved_position", ra=hours_to_hms(pos["ra"] / 15),
@@ -352,7 +387,10 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     if new_objects:
                         reload(table, target, new_objects, astro_object_id, astro_group_id)
                         table.update()
+
+                show_existing()
                 solve_btn.on_click(use_plate_solving)
+                redo_btn.on_click(redo_plate_solving)
 
             # ── ☄️ Comet search via SkyBot (IMCCE) ────────────────────────────
             ui.separator().classes('my-3')
@@ -519,7 +557,7 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
 
 
             # ── end comet section ──────────────────────────────────────────────
-            ui.button(t('open_in_aladin'), on_click=lambda: open_aladin_view(pos["ra"], pos["dec"], fov=3.0)).props('flat color=primary')
+            ui.button(t('open_in_aladin'), on_click=lambda: open_aladin_view(pos["ra"], pos["dec"], fov=3.0, name=target or "", session=solve_entry)).props('flat color=primary')
 
             with ui.row().classes("justify-end mt-4"):
                 custom_name = ui.input(label=t('custom_description2'), value=old_description).bind_value(shared, 'custom_name').classes('mt-2').style('width: 600px; ; max-width: none')

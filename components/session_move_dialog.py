@@ -255,7 +255,8 @@ async def show_session_image(session, info=None):
         with ui.row().classes("w-full justify-end gap-2"):
             if coords:
                 ui.button("Aladin", icon="public",
-                          on_click=lambda: open_aladin_view(coords[0], coords[1], 10 if _is_wide_field(session) else 3)).props("flat")
+                          on_click=lambda: open_aladin_view(coords[0], coords[1], 10 if _is_wide_field(session) else 3,
+                                                           name=session.get('object_name') or '', session=('backup', session['entry_id']))).props("flat")
             ui.button(t("close"), on_click=dialog.close).props("flat")
     dialog.open()
 

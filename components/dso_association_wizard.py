@@ -54,7 +54,8 @@ def render_session(session, thumb, nav=None):
             f"RA {ra_txt} · DEC {dec_txt} · {_position_label(session)}"
         ).classes("text-sm")
         ui.button("Aladin", icon="public",
-                  on_click=lambda: open_aladin_view(session['ra_deg'], session['dec_deg'], fov=3)
+                  on_click=lambda: open_aladin_view(session['ra_deg'], session['dec_deg'], fov=3, name=session['target'] or '',
+                                                   session=(session['source'], session['entry_id']))
                   ).props("flat dense size=sm")
     if session.get("session_dir"):
         ui.label(f"📁 {session['session_dir']}").classes("text-xs text-gray-500")
