@@ -524,10 +524,13 @@ class ExploreApp(DbPageMixin):
                                     self.details_files = ui.list().classes('w-full overflow-y-auto session-details')
                                     self.details_preview = ui.list().classes('w-full overflow-y-auto')
                         with ui.tab_panel(tab_image).classes('p-0'):
-                            self.preview_image = ui.image().classes('w-full h-auto mb-4').props('fit=contain').on('click', self.show_fullscreen_image)
-                            # Why there is no image: no session chosen, or its image can't be read
-                            self.no_image_label = ui.label(t('explore_no_image')).classes('text-gray-500 p-4') \
-                                .bind_visibility_from(self.preview_image, 'visible', backward=lambda v: not v)
+                            # The wheel over it changes session; its height kept while an image loads
+                            with ui.element('div').classes('w-full').style('min-height: 50vh') as image_area:
+                                self.preview_image = ui.image().classes('w-full h-auto mb-4').props('fit=contain').on('click', self.show_fullscreen_image)
+                                # Why there is no image: no session chosen, or its image can't be read
+                                self.no_image_label = ui.label(t('explore_no_image')).classes('text-gray-500 p-4') \
+                                    .bind_visibility_from(self.preview_image, 'visible', backward=lambda v: not v)
+                            self.session_nav.wheel_on(image_area)
                         with ui.tab_panel(self.tab_fixed).classes('p-0'):
                             # A click on the image opens it in the system's viewer
                             self.fixed_image = ui.image().classes('w-full h-auto mb-2 cursor-pointer') \

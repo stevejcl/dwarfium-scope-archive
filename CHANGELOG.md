@@ -3,7 +3,7 @@
 ## [V3.4.10] - 2026-12-29
 
 ### Added
-- Explore, Manual Explore: ◀ ▶ arrows above the sessions list go to the previous / next session of the selected object, with the position (3 / 12), without opening the list.
+- Explore, Manual Explore: ◀ ▶ arrows above the sessions list go to the previous / next session of the selected object, with the position (3 / 12), without opening the list. The mouse wheel does the same over the arrows and over the image, as in the galleries.
 - Explore, Manual Explore, "Identify target" window: a "Redo plate solving" button next to the existing solution. It solves the session's image again without the goto position and replaces the solution; if the new one fails, the existing one is kept.
 
 ### Changed
