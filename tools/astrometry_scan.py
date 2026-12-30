@@ -581,9 +581,16 @@ def extract_wcs_from_file(wcs_file: str) -> dict | None:
         else:
             orientation = None
 
+        # Nova / solve-field: CRVAL is anywhere in the image, not its centre
+        ra_c, dec_c = ra, dec
+        width, height = hdr.get('IMAGEW'), hdr.get('IMAGEH')
+        if width and height:
+            sky = wcs.celestial.all_pix2world([[(width + 1) / 2, (height + 1) / 2]], 1)[0]
+            ra_c, dec_c = sky[0], sky[1]
+
         return {
-            'ra_center':   float(ra),
-            'dec_center':  float(dec),
+            'ra_center':   float(ra_c),
+            'dec_center':  float(dec_c),
             'crpix1':      float(crpix1),
             'crpix2':      float(crpix2),
             'crval1':      float(ra),

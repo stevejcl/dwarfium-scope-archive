@@ -947,6 +947,9 @@ your browser.
 - **Click** a footprint to see session details and a preview image
 - **Rotate** the preview with the ↻ button
 - **Zoom** the preview with + / −
+- The image is also placed **on the map itself**, at its place, size and angle; the
+  **{t:sky_map_ov_opacity}** slider under the preview makes it more or less transparent, to compare it
+  with the sky behind. Closing the preview removes it. Raw mosaics (solved tile by tile) only have the preview
 - Each Dwarf has its own **layer** in Aladin — toggle visibility from the
   layer control panel (top-left of the map)
 - If several sessions overlap, a list lets you choose which one to open

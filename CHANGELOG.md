@@ -2,14 +2,21 @@
 
 ## [V3.4.10] - 2026-12-29
 
+### Added
+- Explore, Manual Explore, "Identify target" window: a "Redo plate solving" button next to the existing solution. It solves the session's image again without the goto position and replaces the solution; if the new one fails, the existing one is kept.
+
 ### Changed
 - Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
+- Sky Map: "Show image" also places the session's image on the map itself, at its place, size and angle, with an opacity slider under the preview. It uses the existing plate solving; raw mosaics (solved tile by tile) only have the preview. An image cropped, resized or turned compared with the solved FITS is placed with its stars.
+- "Open in Aladin" of a session (target identification, object association, session image): shows the Sky Map's screen with that session only: its outline, its image at the bottom right and, when "On the map" is ticked, the image on the sky.
+- Sky Map: the outline of a solved session now matches its image exactly (angle, size, and close to the poles). Sessions solved by Nova were off-centre, on the map and in the position given by a new plate solving.
 
 ### Fixed
 - What to shoot tonight: when the first download of the ephemeris data (de421.bsp) failed, the page kept showing "'NoneType' object is not subscriptable" until the application was restarted. The download is now tried again at the next refresh.
 - Prepare for Siril (several sessions): the hint under "Already-stacked panels" said "Only affects mosaic sessions", while the choice also applies to normal sessions; it now says what is used.
 - Prepare for Siril: the message shown after saving is now fully translated (it mixed French and English).
 - Prepare for Siril (one session): bias and flat are no longer shown as missing (❌) when a single file was found for them.
+- The application starts again in the builds made with asyncssh 2.25: it stopped at once with "No module named 'asyncssh.sk_eddsa'".
 
 ## [V3.4.9] - 2026-12-16
 
