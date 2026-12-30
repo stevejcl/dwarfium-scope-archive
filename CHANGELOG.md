@@ -2,6 +2,9 @@
 
 ## [V3.4.10] - 2026-12-29
 
+### Added
+- Explore, Manual Explore, "Identify target" window: a "Redo plate solving" button next to the existing solution. It solves the session's image again without the goto position and replaces the solution; if the new one fails, the existing one is kept.
+
 ### Changed
 - Mosaic, Milky Way tab: the tiles of the planner's foreground pass ("MW Tile R1C1 Decor") are marked "Decor" in the list and no longer ticked by default, so they don't end up in the sky mosaic. They can still be ticked by hand.
 - Sky Map: "Show image" also places the session's image on the map itself, at its place, size and angle, with an opacity slider under the preview. It uses the existing plate solving; raw mosaics (solved tile by tile) only have the preview. An image cropped, resized or turned compared with the solved FITS is placed with its stars.
