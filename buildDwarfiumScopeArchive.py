@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 import os
@@ -72,15 +73,22 @@ with open("version.py", "w", encoding="utf-8") as f:
     f.write(f'APP_VERSION = "{version_str}"\n')
 print(f"Version extracted: {version_str}")
 
-# Step 2 – Run nicegui-pack
+# Step 2 – Run PyInstaller, as nicegui-pack does: it has no option to add modules, and
+# hides a failed build
 print("Building executable...")
 
+import nicegui
+extra_data.append(f"{Path(nicegui.__file__).parent}{sep}nicegui")
+
 subprocess.run([
-    "nicegui-pack",
+    sys.executable, "-m", "PyInstaller",
     "--onefile",
     "--windowed",
     "--icon", ICON_NAME,
     "--name", APP_NAME,
+    # asyncssh (2.25+) loads some of its modules by name, which PyInstaller doesn't follow,
+    # and the list changes with its versions: all of them ("No module named 'asyncssh.hybrid'")
+    "--collect-submodules", "asyncssh",
     *[arg for data in extra_data for arg in ["--add-data", data]],
     SOURCE_FILE
 ], check=True)

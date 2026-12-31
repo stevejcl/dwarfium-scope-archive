@@ -4,9 +4,6 @@ import logging
 import stat
 from contextlib import asynccontextmanager
 import asyncssh
-# asyncssh 2.25 loads these modules by name at start-up, which PyInstaller doesn't follow:
-# imported here so that they are in the executable ("No module named 'asyncssh.sk_eddsa'")
-from asyncssh import sk_eddsa, sk_ecdsa, eddsa, ecdsa, rsa, dsa, kex_dh, kex_rsa  # noqa: F401
 # Encoding changed to UTF-8
 log = logging.getLogger(__name__)
 
