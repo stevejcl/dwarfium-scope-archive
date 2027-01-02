@@ -1744,6 +1744,22 @@ def get_ManualSession_by_entry_id(conn: sqlite3.Connection, entry_id: int):
     return get_ObjectSelect_manual(conn, session_id=entry_id)
 
 
+def get_ManualSessionEntry_id(conn: sqlite3.Connection, manual_session_id, backup_drive_id, dwarf_id, backup_entry_id):
+    """Id of the ManualSessionEntry of these keys (its unique constraint), or
+    None. insert_ManualSessionEntry can't tell it when it updates a row."""
+    try:
+        row = conn.execute("""
+            SELECT id FROM ManualSessionEntry
+            WHERE manual_session_id = ? AND backup_drive_id IS ?
+              AND dwarf_id IS ? AND backup_entry_id IS ?
+            ORDER BY id DESC LIMIT 1""",
+            (manual_session_id, backup_drive_id, dwarf_id, backup_entry_id)).fetchone()
+        return row[0] if row else None
+    except Exception as e:
+        print(f"[DB ERROR] Failed to fetch ManualSessionEntry id: {e}")
+        return None
+
+
 def get_ManualSession_by_backup_entry_id(conn: sqlite3.Connection, backup_drive_id: int, dwarf_id: int, dwarf_data_id: int):
     """
     Return ALL ManualSessionEntry rows linked to the BackupEntry identified by

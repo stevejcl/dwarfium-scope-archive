@@ -10,6 +10,8 @@
 ### Fixed
 - Mosaic FITS: a tile could come out with one colour at half its level (a cyan, magenta or yellow rectangle once stretched), at random from one mosaic to the next. To correct an existing one, create the mosaic's FITS again.
 - "Add manual session" page, "Resolve": ASTAP's solution was never read, so the position always came from the original session even when ASTAP had solved the image. FITS files from Stellar Studio (no position nor pixel size in them) are now solved too: the search starts at the original session's position, with the model's pixel size and a single channel. ASTAP or solve-field is enough, a Nova key is no longer required.
+- "Add manual session" page: when several files are resolved, one that can't be (a starless image) no longer replaces the solved position with the original session's.
+- Manual Explore, opened after an import: "Back" led to a page that doesn't exist, and another session could be selected. It now opens the imported session, and "Back" returns to its edit page.
 - "Add manual session" page, "Resolve Files": the window stayed open on an error.
 - "Identify target" window and astrometry scan: a manual session of a mosaic could be taken for a raw mosaic (panels) and not be solved.
 - Manual Explore, "Show Gallery" of a session: the change of image was jerky (old image, empty area with a spinner, then the new one, the window changing height). The image now fades out, and the next one fades in once loaded, at a fixed height.

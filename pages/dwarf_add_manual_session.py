@@ -26,7 +26,7 @@ from api.dwarf_backup_fct import (
 from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from api.drive_access import network_drive_offline
 from components.db_page_mixin import DbPageMixin
-from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId, insert_astro_object, get_astro_object_description, get_sessions_backup, get_session_backup_details, get_setting_text, insert_ManualSession, insert_ManualSessionEntry, get_ManualSession_by_entry_id, get_or_create_ManualSessionDrive, update_manual_session
+from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId, insert_astro_object, get_astro_object_description, get_sessions_backup, get_session_backup_details, get_setting_text, insert_ManualSession, insert_ManualSessionEntry, get_ManualSessionEntry_id, get_ManualSession_by_entry_id, get_or_create_ManualSessionDrive, update_manual_session
 from api.astrometry_resolver import get_fits_center_coordinates, has_astap, has_solve_field
 from api.session_solve import solve_file_center
 
@@ -1337,6 +1337,12 @@ class AddManualSession(DbPageMixin):
             if self.main_meta_info is None:
                 self.main_meta_info = dict(self.meta_info)
             else:
+                # The original session's position never replaces a solved one
+                main = self.main_meta_info
+                if (self.meta_info.get('position_from_session') and main.get('RA') and main.get('DEC')
+                        and not main.get('position_from_session')):
+                    self.meta_info.update(RA=main['RA'], DEC=main['DEC'], position_from_session=False)
+                main['position_from_session'] = bool(self.meta_info.get('position_from_session'))
                 # Propagate any coordinate update back to main_meta_info (post-resolution)
                 for key in ('RA', 'DEC', 'OBJECT', 'FILTER', 'EXPTIME', 'TEMP', 'DATE-OBS', 'CAMERA'):
                     if key in self.meta_info:
@@ -1424,6 +1430,19 @@ class AddManualSession(DbPageMixin):
         return classified_text, descriptiondb
 
 # ----------------- ACTIONS -----------------
+    def _apply_file_position(self, file_info):
+        """Position of a resolved file into meta_info. The original session's one
+        (file not solved, e.g. a starless image) never replaces a file's own."""
+        fallback = bool(file_info.get('ra_from_fallback'))
+        meta = self.meta_info = self.meta_info or {'OBJECT': "UNKNOWN", 'RA': '', 'DEC': ''}
+        if fallback and meta.get('RA') and meta.get('DEC') and not meta.get('position_from_session'):
+            return
+        if file_info.get('ra'):
+            meta['RA'] = file_info['ra']
+        if file_info.get('dec'):
+            meta['DEC'] = file_info['dec']
+        meta['position_from_session'] = fallback
+
     async def resolve_files_action(self):
         # --- Add files from links ---
         api_key = get_setting_text(self.conn, "NOVA_ASTRO_API")
@@ -1473,17 +1492,7 @@ class AddManualSession(DbPageMixin):
         # --- Resolving for fits files only.
         for file_info in fits_files:
             await run.io_bound(self.resolve_file, api_key, file_info, log)
-            if self.meta_info:
-                if file_info.get('ra'):
-                   self.meta_info['RA'] = file_info['ra']
-                if file_info.get('dec'):
-                   self.meta_info['DEC'] = file_info['dec']
-            else :
-                self.meta_info = {
-                    'OBJECT': "UNKNOWN",
-                    'RA': file_info.get('ra',''),
-                    'DEC': file_info.get('dec',''),
-                }
+            self._apply_file_position(file_info)
 
         spinner.set_visibility(False)
 
@@ -1543,17 +1552,7 @@ class AddManualSession(DbPageMixin):
 
         # --- Resolving for fits files only.
         await run.io_bound(self.resolve_file, api_key, self.current_file_info, log)
-        if self.meta_info:
-            if self.current_file_info.get('ra'):
-               self.meta_info['RA'] = self.current_file_info['ra']
-            if self.current_file_info.get('dec'):
-               self.meta_info['DEC'] = self.current_file_info['dec']
-        else :
-            self.meta_info = {
-                'OBJECT': "UNKNOWN",
-                'RA': self.current_file_info.get('ra',''),
-                'DEC': self.current_file_info.get('dec',''),
-            }
+        self._apply_file_position(self.current_file_info)
         self.current_file_info['meta'] = self.meta_info
 
         if self.current_file_info.get('ra_from_fallback'):
@@ -1905,18 +1904,25 @@ class AddManualSession(DbPageMixin):
 
                         # Show "View Session" button linking to ManualExplore
                         import urllib.parse
-                        _params = {"SessionId": manual_session_id}
+                        # Both pages take the entry's id, not the ManualSession's
+                        _entry_id = get_ManualSessionEntry_id(
+                            self.conn, manual_session_id, self.BackupDriveId, self.DwarfId, session_id)
+                        _params = {"SessionId": _entry_id} if _entry_id else {}
+                        _edit = {"ManualEntryId": _entry_id} if _entry_id else {}
                         if self.BackupDriveId:
-                            _params["BackupDriveId"] = self.BackupDriveId
+                            _params["BackupDriveId"] = _edit["BackupDriveId"] = self.BackupDriveId
                         if self.DwarfId:
-                            _params["DwarfId"] = self.DwarfId
+                            _params["DwarfId"] = _edit["DwarfId"] = self.DwarfId
                         _back = urllib.parse.quote(
-                            f"/ManualSession?ManualEntryId={manual_session_id}", safe=""
+                            "/AddManualSession/?" + urllib.parse.urlencode(_edit), safe=""
                         )
                         _params["back_url"] = _back
                         _explore_url = "/ManualExplore/?" + urllib.parse.urlencode(_params)
                         self.view_session_button.set_text(t("view_session_explore"))
-                        self.view_session_button.on("click", lambda u=_explore_url: ui.navigate.to(u))
+                        # one handler, whatever the number of imports on this page
+                        if not getattr(self, "_view_session_url", None):
+                            self.view_session_button.on("click", lambda: ui.navigate.to(self._view_session_url))
+                        self._view_session_url = _explore_url
                         self.view_session_button.visible = True
 
                         # In edit mode, refresh the existing-files panel to show the
