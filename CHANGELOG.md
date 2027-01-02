@@ -8,6 +8,7 @@
 - SkyBot (IMCCE): the requests now give the application's name ("-from"), and the batch scan makes one request per session instead of two.
 
 ### Fixed
+- Mosaic FITS: a tile could come out with one colour at half its level (a cyan, magenta or yellow rectangle once stretched), at random from one mosaic to the next. To correct an existing one, create the mosaic's FITS again.
 - "Add manual session" page, "Resolve": ASTAP's solution was never read, so the position always came from the original session even when ASTAP had solved the image. FITS files from Stellar Studio (no position nor pixel size in them) are now solved too: the search starts at the original session's position, with the model's pixel size and a single channel. ASTAP or solve-field is enough, a Nova key is no longer required.
 - "Add manual session" page, "Resolve Files": the window stayed open on an error.
 - "Identify target" window and astrometry scan: a manual session of a mosaic could be taken for a raw mosaic (panels) and not be solved.

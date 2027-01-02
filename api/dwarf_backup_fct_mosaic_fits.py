@@ -113,7 +113,7 @@ def normalise_panels_overlap(placements: list, masks: list, n_ch: int) -> list:
             ref_count = np.zeros(n_px, dtype=np.float64)
             for prev in range(idx):
                 pv = normalised[prev][c][overlap]
-                valid = pv > 0
+                valid = (pv > 0) & (masks[prev][overlap] > 0)
                 ref_acc[valid]   += pv[valid]
                 ref_count[valid] += 1
             ref_count_safe = np.maximum(ref_count, 1)
@@ -134,7 +134,10 @@ def normalise_panels_overlap(placements: list, masks: list, n_ch: int) -> list:
             scale       = bg_ref / bg_src_safe
 
             corrected = (src_ch - bg_src) * scale + bg_ref
-            corrected = np.maximum(corrected, 0.0)
+            # Exactly 0 outside the panel: the correction leaves a rounding residue
+            # there (1e-12), which counted as sky in the next panels' reference and
+            # halved it (one channel of a tile at half its level)
+            corrected = np.where(masks[idx] > 0, np.maximum(corrected, 0.0), 0.0)
             new_channels.append(corrected)
 
         normalised.append(new_channels)
