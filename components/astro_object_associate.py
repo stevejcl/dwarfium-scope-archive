@@ -149,6 +149,13 @@ def find_nearby_dso_from_json_old(target_ra_deg, target_dec_deg, processed_catal
     results.sort(key=lambda x: x["separation_deg"])
     return results[:max_results], None
 
+# Sent to SkyBot as "-from" (name of the calling application), which astroquery doesn't set
+SKYBOT_CLIENT = "DwarfiumScopeArchive"
+
+SKYBOT_BLOCKED = ("SkyBot (IMCCE) refuses this IP address for now. Try again later, "
+                  "or write to vo.imcce@obspm.fr with your IP address.")
+
+
 def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_asteroids, tz_name=""):
     """Single SkyBot pass — called via run.io_bound. session_date is the local
     time of the observation site (zone tz_name, this PC's when empty); SkyBot
@@ -159,6 +166,7 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     from astropy.time import Time
     import astropy.units as apu
     import re
+    import time
 
     def qty_to_float(val, default=0.0):
         if hasattr(val, "value"):
@@ -183,18 +191,59 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     field  = SkyCoord(ra=ra_deg * apu.deg, dec=dec_deg * apu.deg, frame="icrs")
     radius = radius_deg * apu.deg
 
-    try:
-        table = Skybot.cone_search(field, radius, epoch,
-                                   find_comets=find_comets,
-                                   find_asteroids=find_asteroids,
-                                   find_planets=False)
-    except Exception as exc:
-        msg = str(exc)
-        if "No object found" in msg or "No solar system" in msg or "TableParseError" in msg:
+    Skybot._session.params = {"-from": SKYBOT_CLIENT}
+
+    def plain(text):
+        return " ".join(re.sub(r"<!\[CDATA\[|\]\]>|<[^>]+>", " ", text).split())
+
+    def status_error(text):
+        """SkyBot's message in <vot:INFO name="QUERY_STATUS" value="ERROR">, else ''."""
+        info = re.search(r'name="QUERY_STATUS"\s+value="ERROR"\s*>(.*?)</(?:\w+:)?INFO>', text, re.S)
+        return plain(info.group(1)) if info else ""
+
+    def search(cache):
+        """(table, None), or (None, error message): SkyBot's own one when it
+        answered without a table."""
+        response = None
+        try:
+            response = Skybot.cone_search_async(field, radius, epoch,
+                                                find_comets=find_comets,
+                                                find_asteroids=find_asteroids,
+                                                find_planets=False, cache=cache)
+            if response.status_code == 204:
+                return None, "No object found"  # "No Content"
+            table = Skybot._parse_result(response)
+            # SkyBot also gives its errors with an empty table
+            said = status_error(response.text) if len(table) == 0 else ""
+            return (None, said) if said else (table, None)
+        except Exception as exc:
+            msg = f"{type(exc).__name__}: {exc}"
+            if response is not None:
+                said = (status_error(response.text) or plain(response.text))[:200]
+                print(f"[SkyBot] answer without a table ({msg}): {said}")
+                msg = f"{msg} — {said}" if said else msg
+            elif getattr(exc, "response", None) is not None:
+                # HTTP error (403...): the page may say why
+                msg = f"{msg} — {plain(exc.response.text)[:200]}"
+            return None, msg
+
+    def no_object(msg):
+        return any(text in msg.lower() for text in ("no object found", "no solar system", "tableparseerror"))
+
+    table, error = search(cache=True)
+    if error and not no_object(error):
+        # astroquery keeps SkyBot's answers for a week, its errors included:
+        # asked again, without the cache
+        time.sleep(1)
+        table, error = search(cache=False)
+    if error:
+        if no_object(error):
             return [], None
-        if "ConnectionError" in msg or "RemoteServiceError" in msg or "timed out" in msg.lower():
+        if "ip address is blocked" in error.lower() or "access not granted" in error.lower():
+            return [], SKYBOT_BLOCKED
+        if "ConnectionError" in error or "RemoteServiceError" in error or "timed out" in error.lower():
             return [], "Cannot reach SkyBot (IMCCE) — check your internet connection."
-        return [], f"SkyBot error: {exc}"
+        return [], f"SkyBot error: {error}"
 
     results = []
     for row in table:

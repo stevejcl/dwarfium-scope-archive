@@ -172,11 +172,9 @@ def skybot_query_session(ra_deg: float, dec_deg: float,
     from components.astro_object_associate import _skybot_query
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        comets,    err1 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
-                                         find_comets=True, find_asteroids=False, tz_name=tz_name)
-        asteroids, err2 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
-                                         find_comets=False, find_asteroids=True, tz_name=tz_name)
-    all_results = comets + asteroids
+        # Comets and asteroids in one request: half the load on SkyBot
+        all_results, error = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
+                                           find_comets=True, find_asteroids=True, tz_name=tz_name)
     # Filter by magnitude — exclude objects fainter than mag_limit
     filtered = []
     for r in all_results:
@@ -186,7 +184,6 @@ def skybot_query_session(ra_deg: float, dec_deg: float,
                 filtered.append(r)
         except (ValueError, TypeError):
             filtered.append(r)  # keep if magnitude unknown
-    error = err1 or err2
     return filtered, error
 
 
@@ -372,7 +369,7 @@ def main():
     # ── Scan ──────────────────────────────────────────────────────────────────
     from api.session_solve import get_solved_position
     from api.dwarf_backup_db_api import get_session_timezone
-    from components.astro_object_associate import is_unknown_target
+    from components.astro_object_associate import SKYBOT_BLOCKED, is_unknown_target
     hits     = 0
     errors   = 0
     skipped  = 0
@@ -414,6 +411,9 @@ def main():
         if error:
             print(_c(RED, f"ERROR: {error}"))
             errors += 1
+            if error == SKYBOT_BLOCKED:
+                print(_c(RED, "\n  ⚠ Stopping the scan: SkyBot would refuse the other sessions too."))
+                break
             # Don't mark as queried on network errors — will retry next run
             if "internet" in error.lower() or "reach" in error.lower():
                 print(_c(RED, "\n  ⚠ Network error — stopping scan. Run again when connected."))
