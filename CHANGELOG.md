@@ -6,6 +6,8 @@
 - "Identify target" window, nearby comets & asteroids: for an unknown target, the search now uses the plate-solved position; the image is solved first when it has no solution yet. The position used is shown, in orange when only the goto position is available. The batch SkyBot scan also uses the existing plate solving of unknown targets (sessions already scanned: use --force).
 
 ### Fixed
+- Nearby comets & asteroids (and the batch SkyBot scan): the session's time was sent to SkyBot as UTC while it is local, so a fast comet was shown up to about 0.3° away from its place. It is now converted with the timezone of the session's observation location, or this PC's when it has none.
+- Nearby comets & asteroids: a comet whose magnitude SkyBot doesn't know was shown with "0.0", as if it were very bright; it is now "?".
 - "Identify target" window: after "Use plate solving", the comets & asteroids were still searched around the goto position, so a wrong comet could be proposed. The solved position is now used, and the search is done again when the position changes.
 
 ## [V3.4.10] - 2026-12-29

@@ -3765,6 +3765,20 @@ def find_matching_bias_flat(location, cam_name, ir_filter, gain):
             "bias_dir": bias_dir, "flat_dir": flat_dir}
 
 
+def get_session_timezone(conn, dwarf_data_id) -> str:
+    """IANA zone of the session's observation site (its location, else the
+    default one), "" when unknown: this PC's time is then used."""
+    try:
+        r = conn.cursor().execute("""
+            SELECT timezone FROM ObservationLocation
+            WHERE id = COALESCE((SELECT location_id FROM DwarfData WHERE id = ?),
+                                (SELECT id FROM ObservationLocation WHERE is_default = 1 LIMIT 1))
+        """, (dwarf_data_id,)).fetchone()
+    except Exception:
+        return ""
+    return (r[0] or "") if r else ""
+
+
 def _session_site(conn, dwarf_data_id):
     """The session's observation site {"name", "lat", "lon", "timezone"} (its
     location in the archive, else the default one), or None - the Siril

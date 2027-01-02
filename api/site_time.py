@@ -92,6 +92,18 @@ def utc_offset_hours(date_obs, name) -> Optional[float]:
     return local.replace(tzinfo=zone).utcoffset().total_seconds() / 3600.0
 
 
+def local_to_utc(local_date, name="") -> datetime:
+    """Naive wall-clock time of a session (datetime or ISO string) as a tz-aware
+    UTC datetime: the clock of the zone `name`, this PC's when it is empty or
+    unknown. Raises ValueError when the date is unreadable."""
+    local = local_date if isinstance(local_date, datetime) else datetime.fromisoformat(str(local_date).strip())
+    if local.tzinfo is None:
+        zone = zone_for(name)
+        # Without a zone, astimezone() reads the naive time as this PC's
+        local = local.replace(tzinfo=zone) if zone is not None else local
+    return local.astimezone(timezone.utc)
+
+
 def local_noon_window_utc(night: date, zone: Optional[tzinfo]) -> tuple[datetime, datetime]:
     """(start, end) of the night of `night` as tz-aware UTC datetimes: from
     12:00 that day to 12:00 the next day, in `zone` (None = this PC's). A

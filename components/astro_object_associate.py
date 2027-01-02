@@ -5,7 +5,7 @@ from astropy.coordinates import SkyCoord
 from astropy import units as u
 
 from api.dwarf_backup_db_api import get_dso_filtered, get_dso_registered, get_dso_description, get_dso_registered_by_designation
-from api.dwarf_backup_db_api import get_astro_object_description, update_astro_object_dso, update_astro_object_description, get_db_path
+from api.dwarf_backup_db_api import get_astro_object_description, update_astro_object_dso, update_astro_object_description, get_db_path, get_session_timezone
 from api.dwarf_backup_fct import preprocess_dso_catalog_json, hms_to_hours, dms_to_degrees, hours_to_hms, deg_to_dms
 from api.dso_matching import angular_sep_deg
 
@@ -149,8 +149,11 @@ def find_nearby_dso_from_json_old(target_ra_deg, target_dec_deg, processed_catal
     results.sort(key=lambda x: x["separation_deg"])
     return results[:max_results], None
 
-def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_asteroids):
-    """Single SkyBot pass — called via run.io_bound."""
+def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_asteroids, tz_name=""):
+    """Single SkyBot pass — called via run.io_bound. session_date is the local
+    time of the observation site (zone tz_name, this PC's when empty); SkyBot
+    wants UTC: two hours are about 0.3° for a comet close to the Earth."""
+    from api.site_time import local_to_utc
     from astroquery.imcce import Skybot
     from astropy.coordinates import SkyCoord
     from astropy.time import Time
@@ -168,12 +171,15 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
         m = re.search(r"[+-]?[\d.]+", s)
         return float(m.group()) if m else default
 
-    def qty_to_str(val):
+    def mag_to_str(val):
+        """SkyBot gives 0.0 to the comets whose magnitude it doesn't know."""
         s = str(val).strip()
-        return "?" if s in ("", ".", "--", "N/A", "nan", "None") else s
+        if s in ("", ".", "--", "N/A", "nan", "None") or qty_to_float(val) == 0.0:
+            return "?"
+        return s
 
-    date_str = str(session_date).replace("T", " ").split(".")[0]
-    epoch  = Time(date_str, format="iso")
+    utc    = local_to_utc(str(session_date).split(".")[0], tz_name)
+    epoch  = Time(utc.strftime("%Y-%m-%d %H:%M:%S"), format="iso", scale="utc")
     field  = SkyCoord(ra=ra_deg * apu.deg, dec=dec_deg * apu.deg, frame="icrs")
     radius = radius_deg * apu.deg
 
@@ -204,7 +210,7 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
                 "ra_deg":         obj_ra_deg,
                 "dec_deg":        obj_dec_deg,
                 "separation_deg": round(sep_deg, 4),
-                "magnitude":      qty_to_str(row["V"]),
+                "magnitude":      mag_to_str(row["V"]),
             })
         except Exception as row_exc:
             print(f"[SkyBot] parse error: {row_exc}")
@@ -212,10 +218,10 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     return results, None
 
 
-def find_nearby_comets_skybot(ra_deg, dec_deg, session_date, radius_deg=4.0):
+def find_nearby_comets_skybot(ra_deg, dec_deg, session_date, radius_deg=4.0, tz_name=""):
     """Kept for compatibility — runs both passes sequentially."""
-    comets,    err1 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets=True,  find_asteroids=False)
-    asteroids, err2 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets=False, find_asteroids=True)
+    comets,    err1 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets=True,  find_asteroids=False, tz_name=tz_name)
+    asteroids, err2 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets=False, find_asteroids=True, tz_name=tz_name)
     err = err1 or err2
     results = sorted(comets + asteroids, key=lambda x: x["separation_deg"])
     return results, err
@@ -230,6 +236,7 @@ def show_unknown_target_dialog(conn: sqlite3.Connection, dwarf_data: DwarfData, 
     astro_group_id = dwarf_data.astro_group_id
     dwarf_data_id = dwarf_data.dwarf_data_id
     session_date = dwarf_data.session_date  # may be None for old sessions
+    tz_name = get_session_timezone(conn, dwarf_data_id)
 
     if only_unknown and target.lower() != "unknown" and target.lower() != "mosaic_unknown" and target.lower() != "manual":
         ui.notify(t("target_known_short").format(target=target), type="warning")
@@ -265,13 +272,13 @@ def show_unknown_target_dialog(conn: sqlite3.Connection, dwarf_data: DwarfData, 
     elif not objects:
         ui.label(t("no_nearby_dso")).classes('text-red-600').classes("mt-2")
         show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group_id, old_description, on_add_dso, on_done, session_date=session_date,
-                        dso_catalog=dso_catalog, solve_entry=solve_entry)
+                        dso_catalog=dso_catalog, solve_entry=solve_entry, tz_name=tz_name)
     else:
         show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group_id, old_description, on_add_dso, on_done, session_date=session_date,
-                        dso_catalog=dso_catalog, solve_entry=solve_entry)
+                        dso_catalog=dso_catalog, solve_entry=solve_entry, tz_name=tz_name)
 
 def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group_id, old_description, on_add_dso, on_done = None, session_date = None,
-                    dso_catalog=None, solve_entry=None):
+                    dso_catalog=None, solve_entry=None, tz_name=""):
     # Position used for the nearby objects / Aladin: the recorded goto RA/DEC,
     # or the plate-solved centre once "Use plate solving" was clicked
     pos = {"ra": ra, "dec": dec, "solved": False}
@@ -575,7 +582,7 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     # --- Pass 1: comets only — display immediately ---
                     try:
                         comets, err = await run.io_bound(
-                            _skybot_query, search_ra, search_dec, session_date, 4.0, True, False
+                            _skybot_query, search_ra, search_dec, session_date, 4.0, True, False, tz_name
                         )
                     except Exception as exc:
                         if this_search != search_id['current']:
@@ -598,7 +605,7 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     # --- Pass 2: asteroids — append and refresh ---
                     try:
                         asteroids, err2 = await run.io_bound(
-                            _skybot_query, search_ra, search_dec, session_date, 4.0, False, True
+                            _skybot_query, search_ra, search_dec, session_date, 4.0, False, True, tz_name
                         )
                     except Exception as exc:
                         if this_search != search_id['current']:
