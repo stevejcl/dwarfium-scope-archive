@@ -1,5 +1,13 @@
 # Changelog
 
+## [V3.4.11] - 2027-01-02
+
+### Changed
+- "Identify target" window, nearby comets & asteroids: for an unknown target, the search now uses the plate-solved position; the image is solved first when it has no solution yet. The position used is shown, in orange when only the goto position is available. The batch SkyBot scan also uses the existing plate solving of unknown targets (sessions already scanned: use --force).
+
+### Fixed
+- "Identify target" window: after "Use plate solving", the comets & asteroids were still searched around the goto position, so a wrong comet could be proposed. The solved position is now used, and the search is done again when the position changes.
+
 ## [V3.4.10] - 2026-12-29
 
 ### Added
