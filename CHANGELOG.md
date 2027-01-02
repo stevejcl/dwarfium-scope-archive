@@ -3,10 +3,13 @@
 ## [V3.4.11] - 2027-01-02
 
 ### Changed
+- NiceGUI: version 4.2 or later is required, below 5, so that a future major version can't change the builds unnoticed (V3.4.10 was already built with 4.2.0).
 - "Identify target" window, nearby comets & asteroids: for an unknown target, the search now uses the plate-solved position; the image is solved first when it has no solution yet. The position used is shown, in orange when only the goto position is available. The batch SkyBot scan also uses the existing plate solving of unknown targets (sessions already scanned: use --force).
 - SkyBot (IMCCE): the requests now give the application's name ("-from"), and the batch scan makes one request per session instead of two.
 
 ### Fixed
+- "Add manual session" page: it no longer opened with NiceGUI 4 ("'ObservableDict' object has no attribute 'uploaded_files'"), V3.4.10 included.
+- "Add manual session" page: the session name field didn't widen to show its text, as it wasn't found in the page.
 - Nearby comets & asteroids: when SkyBot answered with an error ("No table found"), "Refresh" kept showing it for a week, as the answer stayed in the cache. SkyBot is now asked again, and its own message is shown if it still fails. When SkyBot blocks this IP address, the window says so and the batch scan stops at once.
 - Nearby comets & asteroids (and the batch SkyBot scan): the session's time was sent to SkyBot as UTC while it is local, so a fast comet was shown up to about 0.3° away from its place. It is now converted with the timezone of the session's observation location, or this PC's when it has none.
 - Nearby comets & asteroids: a comet whose magnitude SkyBot doesn't know was shown with "0.0", as if it were very bright; it is now "?".

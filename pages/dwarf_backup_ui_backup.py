@@ -267,7 +267,6 @@ class ConfigApp(DbPageMixin):
             self.backupDrive_astroDir.value = row[3]
             self.dwarf_selector.value = row[4]
             self.backup_scan_date.text = row[5]
-            self._resize_location_input()
             # Load transfer history from journal file
             backup_path = os.path.join(row[2], row[3]) if row[3] else row[2]
             self._load_transfer_history(backup_path)
@@ -279,23 +278,6 @@ class ConfigApp(DbPageMixin):
                     drive_id=self.backupDrive_id,
                     name=row[0],
                 )
-
-    def _resize_location_input(self):
-        """Auto-resize the location input to fit its content."""
-        ui.run_javascript(f"""
-            const el = document.getElementById('{self.backupDrive_location.id}');
-            if (!el) return;
-            const span = document.createElement('span');
-            span.style.visibility = 'hidden';
-            span.style.whiteSpace = 'nowrap';
-            span.style.font = window.getComputedStyle(el).font;
-            span.innerText = el.value || el.placeholder || '';
-            document.body.appendChild(span);
-            let w = span.offsetWidth + 48;
-            document.body.removeChild(span);
-            w = Math.min(Math.max(w, 320), 460);
-            el.style.width = w + 'px';
-        """)
 
     def set_new_BackupDrive(self):
         self.resetIntegrity()

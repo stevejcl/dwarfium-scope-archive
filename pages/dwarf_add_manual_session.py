@@ -32,6 +32,7 @@ from api.astrometry_resolver import auto_resolve, get_fits_center_coordinates
 from components.win_log import WinLog
 from components.astro_object_associate import DwarfData, show_unknown_target_dialog
 from components.folder_picker import desktop_only
+from components.input_width import fit_width_js
 
 from api.dwarf_backup_fct import CATALOG_FILE, SKY_CATALOG_FILE, UNKNOWN, MOSAIC_UNKNOWN, MANUAL, TAKEN, RESTACK
 
@@ -52,7 +53,7 @@ async def manual_session_page(client: Client, DwarfId:int = None, session:str = 
             print("No storage object found")
             return
 
-        files = getattr(storage, 'uploaded_files', [])
+        files = storage.get('uploaded_files', [])
 
         for file_info in files:
             if file_info.get("is_temp") and os.path.exists(file_info.get("path")):
@@ -62,8 +63,8 @@ async def manual_session_page(client: Client, DwarfId:int = None, session:str = 
                 except Exception as e:
                     print(f"Failed to remove temp file {file_info.get('path')}: {e}")
 
-        client.storage.uploaded_files = [f for f in files if not f.get("is_temp")]
-        print(f"Keep {len(client.storage.uploaded_files)}")
+        client.storage['uploaded_files'] = [f for f in files if not f.get("is_temp")]
+        print(f"Keep {len(client.storage['uploaded_files'])}")
 
     # Register cleanup on disconnect
     client.on_disconnect(lambda: final_cleanup_temp_files())
@@ -94,8 +95,8 @@ class AddManualSession(DbPageMixin):
         self.dest_main_dir = '' # 'T:\\DWARFLAB_2\\DATA4\\DATA_OBJECTS\\NGC7000_North_American_Nebula'
 
         # Initialize per-client storage
-        if not hasattr(client.storage, 'uploaded_files'):
-            client.storage.uploaded_files = []
+        if 'uploaded_files' not in client.storage:
+            client.storage['uploaded_files'] = []
 
         self.uploaded_fits_files = []
         self._accepted_files_data = {}  # name -> bytes, files confirmed good
@@ -833,25 +834,7 @@ class AddManualSession(DbPageMixin):
 
     async def resize_input(self, component):
         try:
-            await self.client.run_javascript(f'''
-                const el = document.getElementById('{component.id}');
-                if (!el) return;
-
-                const span = document.createElement('span');
-                span.style.visibility = 'hidden';
-                span.style.whiteSpace = 'nowrap';
-                span.innerText = el.value || el.placeholder || '';
-                document.body.appendChild(span);
-
-                let width = span.offsetWidth + 40;  // padding
-                document.body.removeChild(span);
-
-                // Clamp limits
-                width = Math.min(width, 600);   // max-w-[600px]
-                width = Math.max(width, 350);   // min-w-[350px]
-
-                el.style.width = width + 'px';
-            ''')
+            await self.client.run_javascript(fit_width_js(component, 350, 600))
         except Exception:
             pass
 
@@ -969,7 +952,7 @@ class AddManualSession(DbPageMixin):
                 self.session_dirname.label = t("new_session_no_tag", mode = self.mode)
 
     def update_remove_button(self):
-        self.remove_button.enable() if self.client.storage.uploaded_files  and len(self.client.storage.uploaded_files) > 0 else self.remove_button.disable()
+        self.remove_button.enable() if self.client.storage['uploaded_files']  and len(self.client.storage['uploaded_files']) > 0 else self.remove_button.disable()
 
     async def handle_upload(self, e):
         import tempfile
@@ -1011,7 +994,7 @@ class AddManualSession(DbPageMixin):
                     return
 
         else :
-            self.client.storage.uploaded_files.append({
+            self.client.storage['uploaded_files'].append({
                 "path": tmp_path,
                 "name": file.name,
                 "type": file_type,   # 👈 mark it
@@ -1033,7 +1016,7 @@ class AddManualSession(DbPageMixin):
 
         # 2. List files still accepted (in Python storage — source of truth)
         kept_files = [
-            f["name"] for f in self.client.storage.uploaded_files
+            f["name"] for f in self.client.storage['uploaded_files']
             if f["name"] != rejected_name
         ]
 
@@ -1057,10 +1040,10 @@ class AddManualSession(DbPageMixin):
         if self.fits_file_list :
             self.fits_file_list.clear()
         with self.fits_file_list:
-            if not self.client.storage.uploaded_files:
+            if not self.client.storage['uploaded_files']:
                 ui.label(t("no_files_loaded")).classes("text-gray-400 text-sm")
                 return
-            for f in self.client.storage.uploaded_files:
+            for f in self.client.storage['uploaded_files']:
                 meta = f.get("meta", {}) or {}
                 target = meta.get("OBJECT") or f.get("target") or "Unknown target"
                 with ui.row().classes("items-center gap-2 w-full"):
@@ -1117,10 +1100,10 @@ class AddManualSession(DbPageMixin):
             self.details_files.clear()
 
         # --- Remove from the global storage list too ---
-        for f in list(self.client.storage.uploaded_files):  # make a copy to iterate safely
+        for f in list(self.client.storage['uploaded_files']):  # make a copy to iterate safely
             if f.get("file_path") == file_path:
                 try:
-                    self.client.storage.uploaded_files.remove(f)
+                    self.client.storage['uploaded_files'].remove(f)
                 except ValueError:
                     pass  # already removed or not found
                 break
@@ -1246,7 +1229,7 @@ class AddManualSession(DbPageMixin):
         async def confirm():
             await close_dialog_fits(True)
 
-            self.client.storage.uploaded_files.append({
+            self.client.storage['uploaded_files'].append({
                 "path": tmp_path,
                 "name": name,
                 "type": "fits",
@@ -1448,7 +1431,7 @@ class AddManualSession(DbPageMixin):
             ui.notify(t("nova_no_key"), type="warning")
             ui.notify(t("nova_go_settings"), type="info")
             # Still apply session fallback coordinates if available
-            fits_files = [f for f in self.client.storage.uploaded_files if f["type"] == "fits"]
+            fits_files = [f for f in self.client.storage['uploaded_files'] if f["type"] == "fits"]
             for file_info in fits_files:
                 if not file_info.get('ra') or not file_info.get('dec'):
                     fallback_ra  = self.linked_data.get("session_ra")
@@ -1471,7 +1454,7 @@ class AddManualSession(DbPageMixin):
             return
 
         # Process only FITS files
-        fits_files = [f for f in self.client.storage.uploaded_files if f["type"] == "fits"]
+        fits_files = [f for f in self.client.storage['uploaded_files'] if f["type"] == "fits"]
         if not fits_files:
             ui.notify(t("no_fits_resolve"), type="info")
             return
@@ -1648,7 +1631,7 @@ class AddManualSession(DbPageMixin):
             self.error_execute(f"{t("os_error_creating")} {dest_path}: {e}", type="error")
             return
 
-        list_files = self.client.storage.uploaded_files
+        list_files = self.client.storage['uploaded_files']
         total_files = 0
         if list_files:
             total_files = len(list_files)
@@ -1672,13 +1655,13 @@ class AddManualSession(DbPageMixin):
     async def import_files(self, dest_path, progress_bar, cancel_btn):
         """
         Copy all uploaded files (local or downloaded from links) to destination folder.
-        Uses self.client.storage.uploaded_files, which contains dicts:
+        Uses self.client.storage['uploaded_files'], which contains dicts:
         { "path", "name", "type", "is_temp", "ra", "dec" }.
         """
         print(f"dest_path :  {dest_path}")
         self.cancel_backup = False
         verified_files = 0
-        total_files = len(self.client.storage.uploaded_files)
+        total_files = len(self.client.storage['uploaded_files'])
         result = False
 
         if total_files == 0:
@@ -1688,7 +1671,7 @@ class AddManualSession(DbPageMixin):
         # Mark the first file of each extension type so rename logic knows
         # which one gets the canonical stacked-16_* name.
         _seen_ext = set()
-        for file_info in self.client.storage.uploaded_files:
+        for file_info in self.client.storage['uploaded_files']:
             ext = os.path.splitext(file_info.get("name", ""))[1].lower()
             if ext in (".jpg", ".jpeg"):
                 ext_key = ".jpg"
@@ -1706,7 +1689,7 @@ class AddManualSession(DbPageMixin):
                 file_info["is_first_of_type"] = False
 
         try:
-            for i, file_info in enumerate(self.client.storage.uploaded_files, start=1):
+            for i, file_info in enumerate(self.client.storage['uploaded_files'], start=1):
                 if self.cancel_backup:
                     ui.notify(t("backup_cancelled"), type="warning")
                     break
@@ -1800,7 +1783,7 @@ class AddManualSession(DbPageMixin):
                     total_size       = 0
                     mtime            = None
 
-                    for file_info in self.client.storage.uploaded_files:
+                    for file_info in self.client.storage['uploaded_files']:
                         print(file_info)
                         src = file_info.get("path", "")
                         orig_name = file_info.get("name", "")
@@ -1970,7 +1953,7 @@ class AddManualSession(DbPageMixin):
         self._temp_files_to_cleanup.add(file_path)
 
     def cleanup_temp_files(self):
-        for file_info in self.client.storage.uploaded_files:
+        for file_info in self.client.storage['uploaded_files']:
             if file_info.get("is_temp") and os.path.exists(file_info.get("path")):
                 try:
                     print(f"Remove temp file {file_info.get('path')}")
@@ -1985,7 +1968,7 @@ class AddManualSession(DbPageMixin):
         if self.file_picker_fit:
             self.file_picker_fit.reset()
 
-        self.client.storage.uploaded_files.clear()
+        self.client.storage['uploaded_files'].clear()
         self.uploaded_fits_files = []
         self.refresh_fits_file_list_uploaded()
         self.selected_file = None
