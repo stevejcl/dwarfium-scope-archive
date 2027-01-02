@@ -40,6 +40,53 @@ def _session_dict(conn, entry_type: str, entry_id: int) -> Optional[dict]:
     return dict(zip(keys, row)) if row else None
 
 
+def _session_hint(session_ra, session_dec) -> tuple:
+    """RA / DEC of a session (hours / degrees, number or text) in degrees,
+    or (None, None)."""
+    from api.dwarf_backup_fct import hms_to_hours, dms_to_degrees
+    if session_ra in (None, "") or session_dec in (None, ""):
+        return None, None
+    try:
+        ra, dec = hms_to_hours(session_ra) * 15, dms_to_degrees(session_dec)
+    except Exception:
+        return None, None
+    return (ra, dec) if (ra or dec) else (None, None)
+
+
+def solve_file_center(db_name: str, api_key: str, path: str, log=None,
+                      session_ra=None, session_dec=None) -> tuple[float, float]:
+    """
+    Plate solve one FITS file (manual session), return its centre
+    (RA, DEC) in degrees; raises when there is no solution.
+
+    session_ra / session_dec (hours / degrees): position of the original
+    session, where the search starts - Stellar Studio's files have none.
+    """
+    from pathlib import Path
+    from tools.astrometry_scan import extract_mono_fits, extract_wcs_from_file, _cleanup_temp
+    from api.astrometry_resolver import auto_resolve
+    from api.dwarf_backup_db_api import get_setting_text
+
+    conn = connect_db(db_name)
+    try:
+        astap_db = get_setting_text(conn, 'ASTAP_DB') or 'D50'
+    finally:
+        close_db(conn)
+    ra_hint, dec_hint = _session_hint(session_ra, session_dec)
+
+    # ASTAP wants a single channel
+    image = extract_mono_fits(Path(path)) or Path(path)
+    try:
+        wcs_file = auto_resolve(api_key or '', str(image), log=log, astap_db=astap_db,
+                                ra_hint=ra_hint, dec_hint=dec_hint)
+        wcs_data = extract_wcs_from_file(wcs_file)   # ASTAP gives an .ini, the others a FITS
+    finally:
+        _cleanup_temp(image)
+    if not wcs_data or wcs_data.get('ra_center') is None or wcs_data.get('dec_center') is None:
+        raise RuntimeError(f"no usable solution in {wcs_file}")
+    return wcs_data['ra_center'], wcs_data['dec_center']
+
+
 def solve_session_blind(db_name: str, entry_type: str, entry_id: int, log=None) -> dict:
     """
     Blind plate solve of one session (BackupEntry: entry_type 'backup',

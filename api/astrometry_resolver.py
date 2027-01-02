@@ -153,6 +153,10 @@ def get_ra_dec_hint_from_fits(image_path: str):
 WIDE_FOCALLEN_FALLBACK = 7.0
 WIDE_XPIXSZ_FALLBACK   = 2.9
 
+# Tele lens: pixel size (µm) by model when the header has none, as in the FITS
+# exported by Stellar Studio (TELESCOP and FOCALLEN, but no XPIXSZ)
+TELE_XPIXSZ_FALLBACK = {"DWARFMINI": 2.9, "DWARF3": 2.0, "DWARFIII": 2.0}
+
 
 def dwarf_optics(hdr, image_path: str) -> tuple[float | None, float | None, bool]:
     """
@@ -178,6 +182,9 @@ def dwarf_optics(hdr, image_path: str) -> tuple[float | None, float | None, bool
         if not focallen or focallen > 50:
             focallen = WIDE_FOCALLEN_FALLBACK
         xpixsz = xpixsz or WIDE_XPIXSZ_FALLBACK
+    elif not xpixsz:
+        model = str(hdr.get('TELESCOP', '')).upper().replace(' ', '')
+        xpixsz = TELE_XPIXSZ_FALLBACK.get(model)
     return focallen, xpixsz, is_wide
 
 

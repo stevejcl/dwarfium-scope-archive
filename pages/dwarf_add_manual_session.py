@@ -27,7 +27,8 @@ from api.dwarf_backup_db import DB_NAME, connect_db, close_db
 from api.drive_access import network_drive_offline
 from components.db_page_mixin import DbPageMixin
 from api.dwarf_backup_db_api import get_dwarf_Names, get_dwarf_detail, get_backupDrive_list_dwarfId, insert_astro_object, get_astro_object_description, get_sessions_backup, get_session_backup_details, get_setting_text, insert_ManualSession, insert_ManualSessionEntry, get_ManualSession_by_entry_id, get_or_create_ManualSessionDrive, update_manual_session
-from api.astrometry_resolver import auto_resolve, get_fits_center_coordinates
+from api.astrometry_resolver import get_fits_center_coordinates, has_astap, has_solve_field
+from api.session_solve import solve_file_center
 
 from components.win_log import WinLog
 from components.astro_object_associate import DwarfData, show_unknown_target_dialog
@@ -404,32 +405,31 @@ class AddManualSession(DbPageMixin):
     def resolve_file(self, api_key, file_info, log):
         """Astrometric resolution of a FITS file"""
         path = file_info.get("path","")
+        file_info.pop('ra_from_fallback', None)
         # convert RA deg value in Hours
         ra, dec = get_fits_center_coordinates(path, True)
         print(f"RA: {ra}")
         print(f"DEC: {dec}")
         if ra is None or dec is None:
             try:
-                solved_file = auto_resolve(api_key, path, log)
-                # Quick check: is it really a FITS file?
-                try:
-                    with fits.open(solved_file) as hdul:
-                        ra, dec = get_fits_center_coordinates(solved_file, True)
-                        print(f"RA: {ra}")
-                        print(f"DEC: {dec}")
-                        # Updates the original FITS
-                        if solved_file != path:
-                            with fits.open(path, mode='update') as hdul:
-                                hdul[0].header['CRVAL1'] = ra
-                                hdul[0].header['CRVAL2'] = dec
-                                hdul.flush()
-                except Exception:
-                    print(f"❌ {solved_file} is not a valid FITS file (server may have failed).")
-                    ra = dec = None
-
+                ra_deg, dec_deg = solve_file_center(
+                    self.database, api_key, path, log=log,
+                    session_ra=self.linked_data.get("session_ra"),
+                    session_dec=self.linked_data.get("session_dec"))
+                ra, dec = ra_deg / 15, dec_deg
+                print(f"RA: {ra}")
+                print(f"DEC: {dec}")
             except Exception as e:
                 print(f"⚠️ Error resolution {path}: {e}")
                 ra, dec = None, None
+            if ra is not None:
+                # Keep the position in the FITS, in degrees as in the Dwarf's own files
+                try:
+                    with fits.open(path, mode='update') as hdul:
+                        hdul[0].header['RA'] = (ra_deg, '[deg] plate-solved centre (J2000)')
+                        hdul[0].header['DEC'] = (dec_deg, '[deg] plate-solved centre (J2000)')
+                except Exception as e:
+                    print(f"⚠️ Solved position not written to {path}: {e}")
 
         # If still no coordinates — propose the original session's RA/DEC as fallback
         if ra is None or dec is None:
@@ -1427,7 +1427,7 @@ class AddManualSession(DbPageMixin):
     async def resolve_files_action(self):
         # --- Add files from links ---
         api_key = get_setting_text(self.conn, "NOVA_ASTRO_API")
-        if not api_key:
+        if not api_key and not has_astap() and not has_solve_field():
             ui.notify(t("nova_no_key"), type="warning")
             ui.notify(t("nova_go_settings"), type="info")
             # Still apply session fallback coordinates if available
@@ -1464,7 +1464,7 @@ class AddManualSession(DbPageMixin):
                 error_label = ui.label().style('color: red')  # Empty label for future error messages
                 close_button = ui.button(t("close"), on_click=dialog.close, color="secondary").props('visible')  # initially hidden
                 ui.label(t("resolving_image"))
-                spiner = ui.spinner(size="lg")
+                spinner = ui.spinner(size="lg")
                 log = ui.log(max_lines=20).classes('w-full').style('height: 400px; overflow: hidden;')
 
         dialog.open()  # show the dialog
@@ -1507,7 +1507,7 @@ class AddManualSession(DbPageMixin):
            return
 
         api_key = get_setting_text(self.conn, "NOVA_ASTRO_API")
-        if not api_key:
+        if not api_key and not has_astap() and not has_solve_field():
             ui.notify(t("nova_no_key"), type="warning")
             ui.notify(t("nova_go_settings"), type="info")
             # Still apply session fallback if available
