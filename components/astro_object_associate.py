@@ -149,6 +149,9 @@ def find_nearby_dso_from_json_old(target_ra_deg, target_dec_deg, processed_catal
     results.sort(key=lambda x: x["separation_deg"])
     return results[:max_results], None
 
+# Sent to SkyBot as "-from" (name of the calling application), which astroquery doesn't set
+SKYBOT_CLIENT = "DwarfiumScopeArchive"
+
 SKYBOT_BLOCKED = ("SkyBot (IMCCE) refuses this IP address for now. Try again later, "
                   "or write to vo.imcce@obspm.fr with your IP address.")
 
@@ -188,6 +191,16 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     field  = SkyCoord(ra=ra_deg * apu.deg, dec=dec_deg * apu.deg, frame="icrs")
     radius = radius_deg * apu.deg
 
+    Skybot._session.params = {"-from": SKYBOT_CLIENT}
+
+    def plain(text):
+        return " ".join(re.sub(r"<!\[CDATA\[|\]\]>|<[^>]+>", " ", text).split())
+
+    def status_error(text):
+        """SkyBot's message in <vot:INFO name="QUERY_STATUS" value="ERROR">, else ''."""
+        info = re.search(r'name="QUERY_STATUS"\s+value="ERROR"\s*>(.*?)</(?:\w+:)?INFO>', text, re.S)
+        return plain(info.group(1)) if info else ""
+
     def search(cache):
         """(table, None), or (None, error message): SkyBot's own one when it
         answered without a table."""
@@ -197,18 +210,21 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
                                                 find_comets=find_comets,
                                                 find_asteroids=find_asteroids,
                                                 find_planets=False, cache=cache)
-            return Skybot._parse_result(response), None
+            if response.status_code == 204:
+                return None, "No object found"  # "No Content"
+            table = Skybot._parse_result(response)
+            # SkyBot also gives its errors with an empty table
+            said = status_error(response.text) if len(table) == 0 else ""
+            return (None, said) if said else (table, None)
         except Exception as exc:
             msg = f"{type(exc).__name__}: {exc}"
             if response is not None:
-                info = re.search(r'name="QUERY_STATUS"[^>]*>(.*?)</INFO>', response.text, re.S | re.I)
-                said = re.sub(r"<!\[CDATA\[|\]\]>|<[^>]+>", " ", info.group(1) if info else response.text)
-                said = " ".join(said.split())[:200]
+                said = (status_error(response.text) or plain(response.text))[:200]
                 print(f"[SkyBot] answer without a table ({msg}): {said}")
                 msg = f"{msg} — {said}" if said else msg
             elif getattr(exc, "response", None) is not None:
                 # HTTP error (403...): the page may say why
-                msg = f"{msg} — {' '.join(re.sub(r'<[^>]+>', ' ', exc.response.text).split())[:200]}"
+                msg = f"{msg} — {plain(exc.response.text)[:200]}"
             return None, msg
 
     def no_object(msg):

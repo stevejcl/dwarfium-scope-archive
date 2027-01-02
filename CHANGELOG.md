@@ -4,6 +4,7 @@
 
 ### Changed
 - "Identify target" window, nearby comets & asteroids: for an unknown target, the search now uses the plate-solved position; the image is solved first when it has no solution yet. The position used is shown, in orange when only the goto position is available. The batch SkyBot scan also uses the existing plate solving of unknown targets (sessions already scanned: use --force).
+- SkyBot (IMCCE): the requests now give the application's name ("-from"), and the batch scan makes one request per session instead of two.
 
 ### Fixed
 - Nearby comets & asteroids: when SkyBot answered with an error ("No table found"), "Refresh" kept showing it for a week, as the answer stayed in the cache. SkyBot is now asked again, and its own message is shown if it still fails. When SkyBot blocks this IP address, the window says so and the batch scan stops at once.
