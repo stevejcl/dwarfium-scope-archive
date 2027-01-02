@@ -169,11 +169,13 @@ def skybot_query_session(ra_deg: float, dec_deg: float,
                           session_date: str, radius_deg: float,
                           mag_limit: float = 15.0, tz_name: str = "") -> tuple[list, str | None]:
     """Call SkyBot for one session. Returns (results, error_msg)."""
-    from components.astro_object_associate import _skybot_query
+    from components.astro_object_associate import SKYBOT_BLOCKED, _skybot_query
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         comets,    err1 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
                                          find_comets=True, find_asteroids=False, tz_name=tz_name)
+        if err1 == SKYBOT_BLOCKED:
+            return [], err1
         asteroids, err2 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
                                          find_comets=False, find_asteroids=True, tz_name=tz_name)
     all_results = comets + asteroids
@@ -372,7 +374,7 @@ def main():
     # ── Scan ──────────────────────────────────────────────────────────────────
     from api.session_solve import get_solved_position
     from api.dwarf_backup_db_api import get_session_timezone
-    from components.astro_object_associate import is_unknown_target
+    from components.astro_object_associate import SKYBOT_BLOCKED, is_unknown_target
     hits     = 0
     errors   = 0
     skipped  = 0
@@ -414,6 +416,9 @@ def main():
         if error:
             print(_c(RED, f"ERROR: {error}"))
             errors += 1
+            if error == SKYBOT_BLOCKED:
+                print(_c(RED, "\n  ⚠ Stopping the scan: SkyBot would refuse the other sessions too."))
+                break
             # Don't mark as queried on network errors — will retry next run
             if "internet" in error.lower() or "reach" in error.lower():
                 print(_c(RED, "\n  ⚠ Network error — stopping scan. Run again when connected."))

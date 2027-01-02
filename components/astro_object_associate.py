@@ -149,6 +149,10 @@ def find_nearby_dso_from_json_old(target_ra_deg, target_dec_deg, processed_catal
     results.sort(key=lambda x: x["separation_deg"])
     return results[:max_results], None
 
+SKYBOT_BLOCKED = ("SkyBot (IMCCE) refuses this IP address for now. Try again later, "
+                  "or write to vo.imcce@obspm.fr with your IP address.")
+
+
 def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_asteroids, tz_name=""):
     """Single SkyBot pass — called via run.io_bound. session_date is the local
     time of the observation site (zone tz_name, this PC's when empty); SkyBot
@@ -202,6 +206,9 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
                 said = " ".join(said.split())[:200]
                 print(f"[SkyBot] answer without a table ({msg}): {said}")
                 msg = f"{msg} — {said}" if said else msg
+            elif getattr(exc, "response", None) is not None:
+                # HTTP error (403...): the page may say why
+                msg = f"{msg} — {' '.join(re.sub(r'<[^>]+>', ' ', exc.response.text).split())[:200]}"
             return None, msg
 
     def no_object(msg):
@@ -216,6 +223,8 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     if error:
         if no_object(error):
             return [], None
+        if "ip address is blocked" in error.lower() or "access not granted" in error.lower():
+            return [], SKYBOT_BLOCKED
         if "ConnectionError" in error or "RemoteServiceError" in error or "timed out" in error.lower():
             return [], "Cannot reach SkyBot (IMCCE) — check your internet connection."
         return [], f"SkyBot error: {error}"
