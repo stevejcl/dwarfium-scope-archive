@@ -817,10 +817,14 @@ class ManualExploreApp(DbPageMixin):
                     self._gallery_title = ui.label("").classes("text-lg font-semibold")
                     ui.button(t("close"), on_click=self.gallery_dialog.close).classes("ml-auto")
                 with ui.column().classes("w-full items-center"):
+                    # The images of a session differ in size and can be heavy (Stellar Studio,
+                    # restacked): a fixed height, and shown again only once loaded
                     self.gallery_img = ui.image("").classes(
-                        "w-full h-auto max-w-screen-xl rounded-lg shadow-md "
-                        "transition-opacity duration-500 opacity-100"
-                    )
+                        "w-full max-w-screen-xl rounded-lg "
+                        "transition-opacity duration-300 opacity-100"
+                    ).style("height: 70vh").props("fit=contain no-spinner no-transition")
+                    self.gallery_img.on("load", self._gallery_image_ready, [])
+                    self.gallery_img.on("error", self._gallery_image_ready, [])
                     self.gallery_caption     = ui.label("").classes("text-center mt-2 text-sm")
                     self.gallery_path_label  = ui.label("").classes("text-center text-xs text-gray-400 mb-2")
                     with ui.row().classes("gap-4 mt-2 mb-4 items-center"):
@@ -828,7 +832,7 @@ class ManualExploreApp(DbPageMixin):
                         self._gallery_btn_next = ui.button(t("next_arrow"),     on_click=self._gallery_on_next)
 
         self.gallery_timer = ui.timer(10,   self._gallery_next_auto, active=False, immediate=False, once=False)
-        self.gallery_timer_anim = ui.timer(0.15, self._gallery_do_update, active=False, immediate=False, once=False)
+        self.gallery_timer_anim = ui.timer(0.3, self._gallery_do_update, active=False, immediate=False, once=False)
 
         # ── Multi-session gallery (une image par session) ────────────────────
         with ui.dialog() as self.multi_gallery_dialog:
@@ -1561,16 +1565,25 @@ class ManualExploreApp(DbPageMixin):
             return
         entry = self.gallery_image_data[self.gallery_current_index]
         set_base_folder(entry['base_folder'])
-        self.gallery_img.source = entry["url"]
-        self.gallery_img.classes(remove="opacity-5", add="opacity-100").update()
+        if self.gallery_img.source == entry["url"]:
+            self._gallery_image_ready()   # already there: no load event
+        else:
+            self.gallery_img.source = entry["url"]
         self.gallery_caption.set_text(
             f"[{self.gallery_current_index+1}/{len(self.gallery_image_data)}]  {entry['label']}"
         )
         self.gallery_path_label.set_text(entry["path"])
 
+    def _gallery_image_ready(self):
+        """The image is loaded (or can't be): fade it in, unless the next one is already asked."""
+        if not self.gallery_timer_anim.active:
+            self.gallery_img.classes(remove="opacity-0", add="opacity-100")
+
     def _gallery_show_with_fade(self):
-        self.gallery_img.classes(remove="opacity-100", add="opacity-5").update()
-        self.gallery_timer_anim.active = True
+        self.gallery_img.classes(remove="opacity-100", add="opacity-0")
+        # one shot: a repeating timer set active fires anywhere in its interval, cutting the fade
+        self.gallery_timer_anim.cancel()
+        self.gallery_timer_anim = ui.timer(0.3, self._gallery_do_update, immediate=False, once=True)
 
     def _gallery_next_auto(self):
         if not self.gallery_image_data:

@@ -391,6 +391,11 @@ def detect_mosaic_restitched(session: dict) -> tuple[bool, bool, Path | None, Pa
     - session_folder : Path to the mosaic folder
     - fits_path      : Path to the global stacked FITS (if exists)
     """
+    # A manual session holds finished images, never a mosaic's panels: its folder
+    # only takes its name from the original session ("RESTACKED_..._MOSAIC_...")
+    if session.get('entry_type') == 'manual':
+        return False, False, None, None
+
     drive    = session.get('drive_location') or ''
     fits_rel = session.get('stacked_fits_path') or ''
     file_rel = session.get('dwarf_file_path') or ''
