@@ -8,7 +8,7 @@
 - SkyBot (IMCCE): the requests now give the application's name ("-from"), and the batch scan makes one request per session instead of two.
 
 ### Fixed
-- "Backup" and "Add manual session" pages: the folder / session name field didn't widen to show its text, as it wasn't found in the page.
+- "Add manual session" page: the session name field didn't widen to show its text, as it wasn't found in the page.
 - Nearby comets & asteroids: when SkyBot answered with an error ("No table found"), "Refresh" kept showing it for a week, as the answer stayed in the cache. SkyBot is now asked again, and its own message is shown if it still fails. When SkyBot blocks this IP address, the window says so and the batch scan stops at once.
 - Nearby comets & asteroids (and the batch SkyBot scan): the session's time was sent to SkyBot as UTC while it is local, so a fast comet was shown up to about 0.3° away from its place. It is now converted with the timezone of the session's observation location, or this PC's when it has none.
 - Nearby comets & asteroids: a comet whose magnitude SkyBot doesn't know was shown with "0.0", as if it were very bright; it is now "?".

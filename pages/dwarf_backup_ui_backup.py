@@ -22,7 +22,6 @@ from components.menu import menu, setStyle
 from components.batched_log import BatchedLog
 from components.disk_space_widget import disk_space_widget
 from components.folder_picker import desktop_only
-from components.input_width import fit_width_js
 
 @ui.page('/Backup')
 async def backup_settings(BackupId:int = None):
@@ -268,7 +267,6 @@ class ConfigApp(DbPageMixin):
             self.backupDrive_astroDir.value = row[3]
             self.dwarf_selector.value = row[4]
             self.backup_scan_date.text = row[5]
-            self._resize_location_input()
             # Load transfer history from journal file
             backup_path = os.path.join(row[2], row[3]) if row[3] else row[2]
             self._load_transfer_history(backup_path)
@@ -280,10 +278,6 @@ class ConfigApp(DbPageMixin):
                     drive_id=self.backupDrive_id,
                     name=row[0],
                 )
-
-    def _resize_location_input(self):
-        """Auto-resize the location input to fit its content."""
-        ui.run_javascript(fit_width_js(self.backupDrive_location, 320, 460, 48))
 
     def set_new_BackupDrive(self):
         self.resetIntegrity()
