@@ -47,6 +47,14 @@ class DwarfData:
             raise TypeError(f"Unsupported row type: {type(row)}")
 
 
+# Targets without an identified object: their goto RA/DEC can't be trusted
+UNKNOWN_TARGETS = ("unknown", "mosaic_unknown", "manual")
+
+
+def is_unknown_target(target) -> bool:
+    return (target or "").strip().lower() in UNKNOWN_TARGETS
+
+
 # used for sharing description field
 shared = {'custom_name': ''}
 
@@ -266,7 +274,14 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     dso_catalog=None, solve_entry=None):
     # Position used for the nearby objects / Aladin: the recorded goto RA/DEC,
     # or the plate-solved centre once "Use plate solving" was clicked
-    pos = {"ra": ra, "dec": dec}
+    pos = {"ra": ra, "dec": dec, "solved": False}
+    # Blind solve shared by the buttons and the comet search: "running" while it
+    # works, "auto_failed" so that an unknown target isn't solved again at each
+    # search, "search_waiting" when a comet search was asked for meanwhile
+    solving = {"running": False, "auto_failed": False, "search_waiting": False}
+    # Set by the comet section: called once the position has changed
+    position_changed = {"search": None}
+    ensure_solved = None  # async, only with solve_entry (see below)
     with ui.dialog() as dialog:
         with ui.card().classes("w-full p-4").style("max-width: 2600px; margin: auto"):
             ui.label(f'🔭 Target: {target} - RA: {hours_to_hms(ra/15)}, DEC: {deg_to_dms(dec)}').classes('text-lg font-bold')
@@ -336,6 +351,7 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     or None. The stored solution is only replaced on success."""
                     previous = get_solved_position(conn, entry_type, entry_id)
                     db_path = get_db_path(conn)
+                    solving["running"] = True
                     solve_btn.disable()
                     redo_btn.disable()
                     solve_spinner.set_visibility(True)
@@ -345,11 +361,13 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     except Exception as e:
                         res = {"ok": False, "error": "solve_err_failed", "detail": str(e)}
                     finally:
+                        solving["running"] = False
                         solve_spinner.set_visibility(False)
                         solve_btn.enable()
                         redo_btn.enable()
                     if res["ok"]:
                         return res["position"]
+                    solving["auto_failed"] = True
                     text = t(res["error"]) + (f" ({res['detail']})" if res["detail"] else "")
                     if previous:
                         text += " — " + t("plate_solving_kept") + " " + existing_text(previous)
@@ -365,6 +383,8 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                             show_existing()
                     if position:
                         show_position(position)
+                    if position or solving["search_waiting"]:
+                        await refresh_comets()
 
                 async def redo_plate_solving():
                     position = await solve()
@@ -372,9 +392,30 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                         show_existing()
                         show_position(position)
                         ui.notify(t("plate_solving_redone"), type="positive")
+                    if position or solving["search_waiting"]:
+                        await refresh_comets()
+
+                async def refresh_comets():
+                    """The comets already searched were those around the old position."""
+                    if position_changed["search"]:
+                        await position_changed["search"]()
+
+                async def ensure_solved():
+                    """Unknown target: uses the plate-solved centre, solving the image
+                    first if needed (once per window when it fails)."""
+                    if pos["solved"] or solving["auto_failed"]:
+                        return
+                    position = show_existing()
+                    if not position:
+                        position = await solve()
+                        if not position:
+                            return
+                        show_existing()
+                    show_position(position)
 
                 def show_position(position):
                     pos["ra"], pos["dec"] = position["ra_deg"], position["dec_deg"]
+                    pos["solved"] = True
                     offset = angular_sep_deg(ra, dec, pos["ra"], pos["dec"])
                     solved_label.set_text(t("plate_solved_position", ra=hours_to_hms(pos["ra"] / 15),
                                             dec=deg_to_dms(pos["dec"]), offset=f"{offset:.1f}"))
@@ -388,7 +429,9 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                         reload(table, target, new_objects, astro_object_id, astro_group_id)
                         table.update()
 
-                show_existing()
+                existing = show_existing()
+                if existing and is_unknown_target(target):
+                    show_position(existing)
                 solve_btn.on_click(use_plate_solving)
                 redo_btn.on_click(redo_plate_solving)
 
@@ -396,6 +439,7 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
             ui.separator().classes('my-3')
             with ui.expansion(t('comet_expansion_title'), icon='travel_explore', value=False).classes('w-full') as comet_expansion:
                 comet_expansion.on('update:model-value', lambda e: search_comets() if e.args else None)
+                comet_position = ui.label('').classes('text-sm')
                 comet_status  = ui.label('').classes('text-sm text-gray-500 italic')
                 comet_columns = [
                     {'name': 'name',          'label': 'Object',  'field': 'name',           'sortable': True},
@@ -484,23 +528,61 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                         ]
                     ui.update()
 
+                # Number of the latest search: the answer of an older one (other
+                # position) is ignored
+                search_id = {'current': 0}
+
+                def show_search_position():
+                    """Which position the search uses; in orange when it is the goto
+                    of an unknown target, which may be far from the real one."""
+                    doubtful = not pos["solved"] and is_unknown_target(target)
+                    text = t('comet_position_solved') if pos["solved"] else t('comet_position_goto')
+                    text += f' — RA {hours_to_hms(pos["ra"] / 15)}, DEC {deg_to_dms(pos["dec"])}'
+                    if doubtful:
+                        text += ' — ' + t('comet_goto_warning')
+                    comet_position.set_text(text)
+                    comet_position.classes(replace='text-sm ' + (
+                        'text-orange-600 font-semibold' if doubtful else 'text-gray-600'))
+
                 async def search_comets():
-                    comet_status.set_text(t('searching_comets'))
+                    if solving["running"]:
+                        # Done with the new position once it is solved
+                        solving["search_waiting"] = True
+                        comet_status.set_text(t('plate_solving_running'))
+                        return
+                    solving["search_waiting"] = False
+                    search_id['current'] += 1
+                    this_search = search_id['current']
                     comet_table.rows = []
                     skybot_results['comets'] = []
-                    ui.update()
                     from nicegui import run
                     if not session_date:
                         comet_status.set_text(t('no_session_date_skybot'))
                         return
 
+                    if ensure_solved and is_unknown_target(target) and not pos["solved"]:
+                        comet_position.set_text('')
+                        comet_status.set_text(t('plate_solving_running'))
+                        await ensure_solved()
+                        solving["search_waiting"] = False  # this search goes on
+                        if this_search != search_id['current']:
+                            return
+                    search_ra, search_dec = pos["ra"], pos["dec"]
+                    show_search_position()
+                    comet_status.set_text(t('searching_comets'))
+                    ui.update()
+
                     # --- Pass 1: comets only — display immediately ---
                     try:
                         comets, err = await run.io_bound(
-                            _skybot_query, ra, dec, session_date, 4.0, True, False
+                            _skybot_query, search_ra, search_dec, session_date, 4.0, True, False
                         )
                     except Exception as exc:
+                        if this_search != search_id['current']:
+                            return
                         comet_status.set_text(f'{t("comet_error")} {exc}')
+                        return
+                    if this_search != search_id['current']:
                         return
                     if err:
                         comet_status.set_text(err)
@@ -516,10 +598,14 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                     # --- Pass 2: asteroids — append and refresh ---
                     try:
                         asteroids, err2 = await run.io_bound(
-                            _skybot_query, ra, dec, session_date, 4.0, False, True
+                            _skybot_query, search_ra, search_dec, session_date, 4.0, False, True
                         )
                     except Exception as exc:
+                        if this_search != search_id['current']:
+                            return
                         comet_status.set_text(f'{t("comet_error")} {exc}')
+                        return
+                    if this_search != search_id['current']:
                         return
                     if err2:
                         comet_status.set_text(err2)
@@ -531,6 +617,12 @@ def show_dso_dialog(target, ra, dec, objects, conn, astro_object_id, astro_group
                         ui.update()
                         return
                     apply_mag_filter()
+
+                async def search_if_shown():
+                    if comet_expansion.value:
+                        await search_comets()
+
+                position_changed["search"] = search_if_shown
 
                 with ui.row().classes('items-center gap-4 mt-2'):
                     date_display = str(session_date)[:19] if session_date else 'unknown'

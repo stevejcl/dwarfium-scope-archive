@@ -1059,6 +1059,9 @@ TRANSLATIONS: dict[str, str] = {
     "col_mag":                      "Mag (V)",  # TODO
     "searching_comets":             "⏳ Searching comets…",  # TODO
     "no_session_date_skybot":       "⚠️ No session date available — cannot query SkyBot.",  # TODO
+    "comet_position_solved":        "📐 Búsqueda alrededor de la posición resuelta",
+    "comet_position_goto":          "Búsqueda alrededor de la posición del goto",
+    "comet_goto_warning":           "puede estar lejos de lo realmente fotografiado: use la astrometría",
     "comet_error":                  "☄️ Unexpected error:",  # TODO
     "comets_found_searching":       "comet(s) found — searching asteroids…",  # TODO
     "no_comets_searching":          "⏳ No comets found — searching asteroids…",  # TODO

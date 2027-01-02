@@ -369,6 +369,8 @@ def main():
         return
 
     # ── Scan ──────────────────────────────────────────────────────────────────
+    from api.session_solve import get_solved_position
+    from components.astro_object_associate import is_unknown_target
     hits     = 0
     errors   = 0
     skipped  = 0
@@ -386,11 +388,22 @@ def main():
             ra_deg  = float(ra_hours) * 15.0
             dec_deg = float(dec_str)
         except (TypeError, ValueError):
+            ra_deg = dec_deg = None
+
+        # Unknown target: the goto RA/DEC may be far from what was imaged, the
+        # plate-solved centre is used when the session has one
+        solved = None
+        if is_unknown_target(session["target"]):
+            solved = get_solved_position(conn, "backup", entry_id)
+            if solved:
+                ra_deg, dec_deg = solved["ra_deg"], solved["dec_deg"]
+
+        if ra_deg is None:
             print(f"  [{i:4d}/{total}]  {_c(YELLOW, 'SKIP')}  {target}  — invalid coords")
             skipped += 1
             continue
 
-        print(f"  [{i:4d}/{total}]  {str(session_date)[:16]}  {target:<40s}", end=" ", flush=True)
+        print(f"  [{i:4d}/{total}]  {str(session_date)[:16]}  {target:<40s}{' 📐' if solved else ''}", end=" ", flush=True)
 
         queried_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         results, error = skybot_query_session(ra_deg, dec_deg, session_date, args.radius, args.mag_limit)
