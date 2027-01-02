@@ -8,6 +8,10 @@
 - SkyBot (IMCCE): the requests now give the application's name ("-from"), and the batch scan makes one request per session instead of two.
 
 ### Fixed
+- "Add manual session" page, "Resolve": ASTAP's solution was never read, so the position always came from the original session even when ASTAP had solved the image. FITS files from Stellar Studio (no position nor pixel size in them) are now solved too: the search starts at the original session's position, with the model's pixel size and a single channel. ASTAP or solve-field is enough, a Nova key is no longer required.
+- "Add manual session" page, "Resolve Files": the window stayed open on an error.
+- "Identify target" window and astrometry scan: a manual session of a mosaic could be taken for a raw mosaic (panels) and not be solved.
+- Manual Explore, "Show Gallery" of a session: the change of image was jerky (old image, empty area with a spinner, then the new one, the window changing height). The image now fades out, and the next one fades in once loaded, at a fixed height.
 - "Add manual session" page: it no longer opened with NiceGUI 4 ("'ObservableDict' object has no attribute 'uploaded_files'"), V3.4.10 included.
 - "Add manual session" page: the session name field didn't widen to show its text, as it wasn't found in the page.
 - Nearby comets & asteroids: when SkyBot answered with an error ("No table found"), "Refresh" kept showing it for a week, as the answer stayed in the cache. SkyBot is now asked again, and its own message is shown if it still fails. When SkyBot blocks this IP address, the window says so and the batch scan stops at once.
