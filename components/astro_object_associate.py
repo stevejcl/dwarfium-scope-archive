@@ -159,6 +159,7 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     from astropy.time import Time
     import astropy.units as apu
     import re
+    import time
 
     def qty_to_float(val, default=0.0):
         if hasattr(val, "value"):
@@ -183,18 +184,41 @@ def _skybot_query(ra_deg, dec_deg, session_date, radius_deg, find_comets, find_a
     field  = SkyCoord(ra=ra_deg * apu.deg, dec=dec_deg * apu.deg, frame="icrs")
     radius = radius_deg * apu.deg
 
-    try:
-        table = Skybot.cone_search(field, radius, epoch,
-                                   find_comets=find_comets,
-                                   find_asteroids=find_asteroids,
-                                   find_planets=False)
-    except Exception as exc:
-        msg = str(exc)
-        if "No object found" in msg or "No solar system" in msg or "TableParseError" in msg:
+    def search(cache):
+        """(table, None), or (None, error message): SkyBot's own one when it
+        answered without a table."""
+        response = None
+        try:
+            response = Skybot.cone_search_async(field, radius, epoch,
+                                                find_comets=find_comets,
+                                                find_asteroids=find_asteroids,
+                                                find_planets=False, cache=cache)
+            return Skybot._parse_result(response), None
+        except Exception as exc:
+            msg = f"{type(exc).__name__}: {exc}"
+            if response is not None:
+                info = re.search(r'name="QUERY_STATUS"[^>]*>(.*?)</INFO>', response.text, re.S | re.I)
+                said = re.sub(r"<!\[CDATA\[|\]\]>|<[^>]+>", " ", info.group(1) if info else response.text)
+                said = " ".join(said.split())[:200]
+                print(f"[SkyBot] answer without a table ({msg}): {said}")
+                msg = f"{msg} — {said}" if said else msg
+            return None, msg
+
+    def no_object(msg):
+        return any(text in msg.lower() for text in ("no object found", "no solar system", "tableparseerror"))
+
+    table, error = search(cache=True)
+    if error and not no_object(error):
+        # astroquery keeps SkyBot's answers for a week, its errors included:
+        # asked again, without the cache
+        time.sleep(1)
+        table, error = search(cache=False)
+    if error:
+        if no_object(error):
             return [], None
-        if "ConnectionError" in msg or "RemoteServiceError" in msg or "timed out" in msg.lower():
+        if "ConnectionError" in error or "RemoteServiceError" in error or "timed out" in error.lower():
             return [], "Cannot reach SkyBot (IMCCE) — check your internet connection."
-        return [], f"SkyBot error: {exc}"
+        return [], f"SkyBot error: {error}"
 
     results = []
     for row in table:
