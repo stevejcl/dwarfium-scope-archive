@@ -22,6 +22,7 @@ from components.menu import menu, setStyle
 from components.batched_log import BatchedLog
 from components.disk_space_widget import disk_space_widget
 from components.folder_picker import desktop_only
+from components.input_width import fit_width_js
 
 @ui.page('/Backup')
 async def backup_settings(BackupId:int = None):
@@ -282,20 +283,7 @@ class ConfigApp(DbPageMixin):
 
     def _resize_location_input(self):
         """Auto-resize the location input to fit its content."""
-        ui.run_javascript(f"""
-            const el = document.getElementById('{self.backupDrive_location.id}');
-            if (!el) return;
-            const span = document.createElement('span');
-            span.style.visibility = 'hidden';
-            span.style.whiteSpace = 'nowrap';
-            span.style.font = window.getComputedStyle(el).font;
-            span.innerText = el.value || el.placeholder || '';
-            document.body.appendChild(span);
-            let w = span.offsetWidth + 48;
-            document.body.removeChild(span);
-            w = Math.min(Math.max(w, 320), 460);
-            el.style.width = w + 'px';
-        """)
+        ui.run_javascript(fit_width_js(self.backupDrive_location, 320, 460, 48))
 
     def set_new_BackupDrive(self):
         self.resetIntegrity()

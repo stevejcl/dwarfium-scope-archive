@@ -32,6 +32,7 @@ from api.astrometry_resolver import auto_resolve, get_fits_center_coordinates
 from components.win_log import WinLog
 from components.astro_object_associate import DwarfData, show_unknown_target_dialog
 from components.folder_picker import desktop_only
+from components.input_width import fit_width_js
 
 from api.dwarf_backup_fct import CATALOG_FILE, SKY_CATALOG_FILE, UNKNOWN, MOSAIC_UNKNOWN, MANUAL, TAKEN, RESTACK
 
@@ -833,25 +834,7 @@ class AddManualSession(DbPageMixin):
 
     async def resize_input(self, component):
         try:
-            await self.client.run_javascript(f'''
-                const el = document.getElementById('{component.id}');
-                if (!el) return;
-
-                const span = document.createElement('span');
-                span.style.visibility = 'hidden';
-                span.style.whiteSpace = 'nowrap';
-                span.innerText = el.value || el.placeholder || '';
-                document.body.appendChild(span);
-
-                let width = span.offsetWidth + 40;  // padding
-                document.body.removeChild(span);
-
-                // Clamp limits
-                width = Math.min(width, 600);   // max-w-[600px]
-                width = Math.max(width, 350);   // min-w-[350px]
-
-                el.style.width = width + 'px';
-            ''')
+            await self.client.run_javascript(fit_width_js(component, 350, 600))
         except Exception:
             pass
 
