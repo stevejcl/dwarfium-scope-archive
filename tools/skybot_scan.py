@@ -99,6 +99,7 @@ def get_sessions_to_scan(conn: sqlite3.Connection,
             BackupEntry.id,
             BackupEntry.session_date,
             BackupEntry.session_dir,
+            BackupEntry.dwarf_data_id,
             DwarfData.ra,
             DwarfData.dec,
             DwarfData.target
@@ -166,15 +167,15 @@ def save_results(conn: sqlite3.Connection,
 
 def skybot_query_session(ra_deg: float, dec_deg: float,
                           session_date: str, radius_deg: float,
-                          mag_limit: float = 15.0) -> tuple[list, str | None]:
+                          mag_limit: float = 15.0, tz_name: str = "") -> tuple[list, str | None]:
     """Call SkyBot for one session. Returns (results, error_msg)."""
     from components.astro_object_associate import _skybot_query
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         comets,    err1 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
-                                         find_comets=True, find_asteroids=False)
+                                         find_comets=True, find_asteroids=False, tz_name=tz_name)
         asteroids, err2 = _skybot_query(ra_deg, dec_deg, session_date, radius_deg,
-                                         find_comets=False, find_asteroids=True)
+                                         find_comets=False, find_asteroids=True, tz_name=tz_name)
     all_results = comets + asteroids
     # Filter by magnitude — exclude objects fainter than mag_limit
     filtered = []
@@ -370,6 +371,7 @@ def main():
 
     # ── Scan ──────────────────────────────────────────────────────────────────
     from api.session_solve import get_solved_position
+    from api.dwarf_backup_db_api import get_session_timezone
     from components.astro_object_associate import is_unknown_target
     hits     = 0
     errors   = 0
@@ -406,7 +408,8 @@ def main():
         print(f"  [{i:4d}/{total}]  {str(session_date)[:16]}  {target:<40s}{' 📐' if solved else ''}", end=" ", flush=True)
 
         queried_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        results, error = skybot_query_session(ra_deg, dec_deg, session_date, args.radius, args.mag_limit)
+        results, error = skybot_query_session(ra_deg, dec_deg, session_date, args.radius, args.mag_limit,
+                                               get_session_timezone(conn, session["dwarf_data_id"]))
 
         if error:
             print(_c(RED, f"ERROR: {error}"))
